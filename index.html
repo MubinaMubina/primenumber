@@ -128,6 +128,7 @@
         <option value="stair">Zeros build the prime staircase</option>
         <option value="zcurve">Zeta on the critical line (curve)</option>
         <option value="zwave">Zeta on the critical line (wave)</option>
+        <option value="zgaps">Zero spacing vs quantum levels</option>
       </optgroup>
     </select>
     <p id="desc"></p>
@@ -294,6 +295,10 @@ const MODES = {
   zcurve: {
     kind: 'curve', cap: 500, def: [0, 50], minFloor: 0,
     desc: 'The path of ζ(½ + it) in the complex plane as t runs from "From" to "To". Every pass through the white dot at the centre is a zero of the zeta function.'
+  },
+  zgaps: {
+    kind: 'curve', cap: 20000, def: [1, 5000],
+    desc: 'The bars show how big the gaps are between neighbouring zeros of the zeta function, for zeros number "From" to "To". The solid line is what random-matrix theory predicts for the energy levels of certain chaotic quantum systems. Unconnected random points would follow the dashed line.'
   },
   zwave: {
     kind: 'curve', cap: 500, def: [0, 100], minFloor: 0,
@@ -472,6 +477,65 @@ function stairZero(gamma, L) {          // what one pair of zeros adds, at x = e
   let v = 0;
   for (let n = 1; n < MOBIUS.length && L / n >= U_STAR; n++) if (MOBIUS[n]) v -= 2 * MOBIUS[n] / n * reEi(0.5 * L / n, gamma * L / n);
   return v;
+}
+// Riemann-Siegel formula: a fast way to get Z(t) once t is large, used to find zeros beyond the stored table.
+const RS_GRID = 2048;
+let RS_C0 = null, RS_C1 = null;
+function rsPsi(p) {
+  let d = Math.cos(2 * Math.PI * p);
+  if (Math.abs(d) < 1e-7) { p += 1e-7; d = Math.cos(2 * Math.PI * p); }
+  return Math.cos(2 * Math.PI * (p * p - p - 1 / 16)) / d;
+}
+function rsZ(t) {
+  if (!RS_C0) {
+    RS_C0 = new Float64Array(RS_GRID + 1); RS_C1 = new Float64Array(RS_GRID + 1);
+    const h = 0.004;
+    for (let i = 0; i <= RS_GRID; i++) {
+      const p = i / RS_GRID;
+      RS_C0[i] = rsPsi(p);
+      const d3 = (rsPsi(p + 2 * h) - 2 * rsPsi(p + h) + 2 * rsPsi(p - h) - rsPsi(p - 2 * h)) / (2 * h * h * h);
+      RS_C1[i] = -d3 / (96 * Math.PI * Math.PI);
+    }
+  }
+  const a = Math.sqrt(t / (2 * Math.PI)), N = Math.floor(a), th = theta(t);
+  growTables(N + 1);
+  let sum = 0;
+  for (let n = 1; n <= N; n++) sum += RS[n] * Math.cos(th - t * LN[n]);
+  const x = (a - N) * RS_GRID, i = Math.min(RS_GRID - 1, Math.floor(x)), f = x - i;
+  const c0 = RS_C0[i] + (RS_C0[i + 1] - RS_C0[i]) * f, c1 = RS_C1[i] + (RS_C1[i + 1] - RS_C1[i]) * f;
+  return 2 * sum + (N % 2 ? 1 : -1) / Math.sqrt(a) * (c0 + c1 / a);
+}
+// The first `count` zero heights. The stored table covers 300; the rest are found by walking
+// along Z(t) in small steps and closing in on each sign change.
+let ZLIST = null;
+function zerosUpTo(count) {
+  if (!ZLIST) ZLIST = ZEROS.slice();
+  if (ZLIST.length >= count) return ZLIST;
+  const crossing = (a, b, za) => {
+    for (let i = 0; i < 44; i++) {
+      const m = (a + b) / 2, zm = rsZ(m);
+      if ((zm > 0) === (za > 0)) { a = m; za = zm; } else b = m;
+    }
+    return (a + b) / 2;
+  };
+  let t1 = ZLIST[ZLIST.length - 1] + 0.01, z1 = rsZ(t1), t0 = t1, z0 = z1, first = true;
+  while (ZLIST.length < count) {
+    const step = 2 * Math.PI / Math.log(t1 / (2 * Math.PI)) / 12;
+    const t2 = t1 + step, z2 = rsZ(t2);
+    if ((z2 > 0) !== (z1 > 0)) {
+      ZLIST.push(crossing(t1, t2, z1));
+    } else if (!first && (z0 > 0) === (z1 > 0) && Math.abs(z1) < Math.abs(z0) && Math.abs(z1) < Math.abs(z2)) {
+      // Z dips towards zero without the samples changing sign: two zeros may hide in the dip.
+      let ta = t0, za = z0;
+      for (let k = 1; k <= 24; k++) {
+        const tb = t0 + (t2 - t0) * k / 24, zb = rsZ(tb);
+        if ((zb > 0) !== (za > 0)) ZLIST.push(crossing(ta, tb, za));
+        ta = tb; za = zb;
+      }
+    }
+    t0 = t1; z0 = z1; t1 = t2; z1 = z2; first = false;
+  }
+  return ZLIST;
 }
 // ---------- end zeta maths ----------
 
@@ -919,7 +983,35 @@ const AXES4 = [[0.5, INV2, INV6, INV12], [0.5, -INV2, INV6, INV12], [0.5, 0, -2 
 let stair = null;      // samples and per-zero contributions for the staircase, kept between redraws
 function buildCurve(mode, lo, hi) {
   const sc = { mode, kind: 'curve', main: null, ref: null, markers: null, freeAspect: true, bounds: null };
-  if (mode === 'arcs') {
+  if (mode === 'zgaps') {
+    // Gaps between zeros number lo..hi, each divided by the typical gap at that height so 1 means "average".
+    const z = zerosUpTo(hi), m = hi - lo, gaps = new Float64Array(m);
+    let prev = theta(z[lo - 1]) / Math.PI;
+    for (let i = 0; i < m; i++) { const cur = theta(z[lo + i]) / Math.PI; gaps[i] = cur - prev; prev = cur; }
+    const width = m >= 10000 ? 0.05 : 0.1, xmax = 3.2, nb = Math.round(xmax / width);
+    const curves = [
+      { name: 'Random-matrix prediction (chaotic quantum systems)', f: x => 32 / (Math.PI * Math.PI) * x * x * Math.exp(-4 * x * x / Math.PI), dash: [], alpha: 1, width: 2.2 },
+      { name: 'Heavy atomic nuclei (a sibling of that prediction)', f: x => Math.PI / 2 * x * Math.exp(-Math.PI * x * x / 4), dash: [2, 5], alpha: 0.75, width: 1.8 },
+      { name: 'Unconnected random points', f: x => Math.exp(-x), dash: [8, 6], alpha: 0.5, width: 1.4 }
+    ];
+    const counts = new Float64Array(nb);
+    for (let i = 0; i < m; i++) { const b = Math.floor(gaps[i] / width); if (b >= 0 && b < nb) counts[b]++; }
+    // Typical distance between the bars and each curve (curve averaged over each bar's width).
+    let top = 1.15;
+    const miss = curves.map(c => {
+      let e = 0;
+      for (let b = 0; b < nb; b++) {
+        const h = counts[b] / (m * width), a = b * width;
+        const want = (c.f(a) + 4 * c.f(a + width / 2) + c.f(a + width)) / 6;
+        e += (h - want) * (h - want);
+        if (h * 1.08 > top) top = h * 1.08;
+      }
+      return Math.sqrt(e / nb);
+    });
+    sc.gaps = { s: gaps, width, nb, xmax, curves };
+    sc.bounds = { x0: -0.12, x1: xmax, y0: -0.1, y1: top };
+    sc.stat = `${m.toLocaleString()} gaps, zeros ${lo.toLocaleString()} to ${hi.toLocaleString()} · bars miss the random-matrix line by ${miss[0].toFixed(3)} on average, the nuclei line by ${miss[1].toFixed(3)}, the random-points line by ${miss[2].toFixed(3)}`;
+  } else if (mode === 'arcs') {
     // Half-circles between neighbouring points (p, p), swapping sides of the diagonal each time
     // so they join into one smooth wave.
     const s = sieve(hi), list = [];
@@ -1389,7 +1481,73 @@ function render3d(limit) {
 }
 let lastStatus = null;
 
+// Histogram of zero gaps with the three comparison lines and a legend.
+function renderGaps() {
+  const g = scene.gaps, { scale: s, ox, oy } = view, sy = s * view.yr;
+  const dark = isDark(state.bg), total = g.s.length, font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  const m = Math.max(1, Math.ceil(total * reveal));          // Animate adds the gaps in order
+  const counts = new Float64Array(g.nb);
+  for (let i = 0; i < m; i++) { const b = Math.floor(g.s[i] / g.width); if (b >= 0 && b < g.nb) counts[b]++; }
+
+  ctx.globalAlpha = 0.85;
+  for (let b = 0; b < g.nb; b++) {
+    const h = counts[b] / (m * g.width);
+    if (!h) continue;
+    const x0 = ox + b * g.width * s, x1 = ox + (b + 1) * g.width * s, y = oy - h * sy;
+    ctx.fillStyle = palette[state.cmode === 'solid' ? 0 : Math.floor(b / (g.nb - 1) * 255)];
+    ctx.fillRect(x0 + 0.5, y, Math.max(1, x1 - x0 - 1), oy - y);
+  }
+
+  const ink = dark ? '#ffffff' : '#000000';
+  ctx.strokeStyle = ink;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt';
+  for (const c of g.curves) {
+    ctx.globalAlpha = c.alpha; ctx.lineWidth = c.width; ctx.setLineDash(c.dash);
+    ctx.beginPath();
+    for (let i = 0; i <= 240; i++) {
+      const x = g.xmax * i / 240, px = ox + x * s, py = oy - c.f(x) * sy;
+      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  ctx.globalAlpha = 1;
+  ctx.font = font;
+  ctx.fillStyle = dark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.65)';
+  ctx.textAlign = 'center';
+  ctx.fillText('size of the gap between neighbouring zeros (1 = the average gap)', ox + g.xmax / 2 * s, oy + 36);
+
+  // Legend, top right.
+  const rows = ['Gaps between zeta zeros'].concat(g.curves.map(c => c.name));
+  let textW = 0;
+  for (const r of rows) textW = Math.max(textW, ctx.measureText(r).width);
+  const boxW = textW + 62, boxH = rows.length * 20 + 14, bx = W - boxW - 14, by = 14;
+  ctx.fillStyle = dark ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.75)';
+  ctx.fillRect(bx, by, boxW, boxH);
+  ctx.textAlign = 'left';
+  rows.forEach((r, i) => {
+    const y = by + 21 + i * 20;
+    if (i === 0) {
+      ctx.fillStyle = palette[state.cmode === 'solid' ? 0 : 128];
+      ctx.fillRect(bx + 12, y - 10, 30, 11);
+    } else {
+      const c = g.curves[i - 1];
+      ctx.globalAlpha = c.alpha; ctx.lineWidth = c.width; ctx.setLineDash(c.dash);
+      ctx.beginPath(); ctx.moveTo(bx + 12, y - 4); ctx.lineTo(bx + 42, y - 4); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = dark ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.85)';
+    ctx.fillText(r, bx + 52, y);
+  });
+
+  const status = animId && m < total ? `${m.toLocaleString()} of ${total.toLocaleString()} gaps counted` : scene.stat;
+  if (lastStatus !== status) { $('stats').textContent = status; lastStatus = status; }
+}
+
 function renderCurve() {
+  if (scene.gaps) { renderGaps(); return; }
   const { scale: s, ox, oy } = view, sy = s * view.yr;
   const dark = isDark(state.bg);
   ctx.lineJoin = 'round';
@@ -1662,7 +1820,7 @@ canvas.addEventListener('pointermove', e => {
   const sy = view.scale * view.yr;
   const wx = (mx - view.ox) / view.scale, wy = (view.oy - my) / sy;
   const digits = sc => sc > 40 ? 2 : sc > 4 ? 1 : 0;
-  const names = { zcurve: ['Re', 'Im'], zwave: ['t', 'Z'], stair: ['x', 'count'] }[state.mode] || ['x', 'y'];
+  const names = { zcurve: ['Re', 'Im'], zwave: ['t', 'Z'], stair: ['x', 'count'], zgaps: ['gap', 'height'] }[state.mode] || ['x', 'y'];
   $('readout').textContent = `${names[0]} ${wx.toFixed(digits(view.scale))}   ${names[1]} ${wy.toFixed(digits(sy))}`;
 });
 const endDrag = () => { drag = null; canvas.classList.remove('dragging'); };
