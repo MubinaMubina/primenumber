@@ -107,6 +107,7 @@
       </optgroup>
       <optgroup label="3D">
         <option value="grid3">Prime dots in 3D</option>
+        <option value="cork3">Curve through (p, p, p)</option>
         <option value="cone">Sacks cone</option>
         <option value="tornado">Prime tornado</option>
         <option value="helix">Prime helix</option>
@@ -119,6 +120,9 @@
         <option value="skyline">Gap skyline</option>
         <option value="walk">Prime walk</option>
         <option value="zland">Zeta landscape</option>
+      </optgroup>
+      <optgroup label="4D">
+        <option value="arcs4">Curve through (p, p, p, p)</option>
       </optgroup>
       <optgroup label="Riemann zeta">
         <option value="stair">Zeros build the prime staircase</option>
@@ -246,6 +250,14 @@ const MODES = {
   pyramid: {
     kind: '3d', cap: 500000, def: [1, 20000],
     desc: 'The Ulam spiral with each ring of the square spiral one step lower than the last, so it forms a pyramid with the diagonal streaks running down its faces.'
+  },
+  cork3: {
+    kind: '3d', cap: 20000, def: [2, 30], noDigit: true,
+    desc: 'The curve through (p, p) taken into 3D, where it runs through (2, 2, 2), (3, 3, 3), (5, 5, 5) and so on. Each arch can now lean any way round the diagonal, so the wave twists like a ribbon. Spin turns it about the diagonal, and Animate sends a dot along it.'
+  },
+  arcs4: {
+    kind: '3d', cap: 20000, def: [2, 30], noDigit: true,
+    desc: 'The same curve in 4D, through (2, 2, 2, 2), (3, 3, 3, 3) and so on. You are looking at its 3D shadow. "Rotate in 4D" turns it through the fourth direction: the prime dots stay put while the arches swell and flatten, although the real curve never changes shape.'
   },
   shells: {
     kind: '3d', cap: 40, def: [0, 14], minFloor: 0,
@@ -523,6 +535,7 @@ function buildScene() {
   let n = 0, xs = null, ys = null, zs = null, vals, extent = 1, largest = null, axes3 = null, stat = null;
   // Extras for the 3D views: line segments between points, per-point colour (0..1) and size.
   let seg = null, hidePoints = false, customKey = null, sz = null, dotBase = 1.4, centreXY = false;
+  let model = null, beads = null, axes4 = null, modelRadius = 1;
 
   if (mode === 'gauss' || mode === 'gbowl') {
     const N = hi, s = sieve(2 * N * N + 1), lo2 = lo * lo;
@@ -548,6 +561,61 @@ function buildScene() {
       zs = new Float64Array(n);
       for (let i = 0; i < n; i++) zs[i] = 0.9 * vals[i] / (N || 1);
     }
+  } else if (mode === 'cork3' || mode === 'arcs4') {
+    // Half-circle arches between neighbouring primes on the diagonal. Each arch leans the
+    // opposite way to the one before (so the joins are smooth) and the lean direction drifts
+    // steadily along the curve: round a circle in 3D, over a sphere in 4D.
+    const four = mode === 'arcs4', diag = four ? 2 : Math.sqrt(3);
+    const s = sieve(hi), list = [];
+    for (let i = Math.max(2, lo); i <= hi; i++) if (s[i]) list.push(i);
+    const k = list.length, per = k > 3000 ? 10 : 32;
+    n = k > 1 ? (k - 1) * per + 1 : 0;
+    const tc = k ? (list[0] + list[k - 1]) / 2 : 0, t0 = k ? list[0] : 0;
+    const ms = new Float64Array(n), ma = new Float64Array(n), mb = new Float64Array(n), mc = new Float64Array(n);
+    let maxGap = 0, far = 0;
+    for (let j = 0; j + 1 < k; j++) {
+      const g = list[j + 1] - list[j], mid = (list[j] + list[j + 1]) / 2, flip = j % 2 ? -1 : 1;
+      if (g > maxGap) maxGap = g;
+      for (let i = 0; i <= per; i++) {
+        if (i === per && j + 2 < k) break;            // the next arch starts on this point
+        const ph = Math.PI * i / per, t = mid - g / 2 * Math.cos(ph), tau = t - t0;
+        const rho = flip * g * diag / 2 * Math.sin(ph), at = j * per + i;
+        ms[at] = (t - tc) * diag;
+        if (four) {
+          const al = tau * Math.PI / 20, be = tau * Math.PI / 31;
+          ma[at] = rho * Math.cos(al) * Math.cos(be); mb[at] = rho * Math.sin(al) * Math.cos(be); mc[at] = rho * Math.sin(be);
+        } else {
+          const th = tau * Math.PI / 20;
+          ma[at] = rho * Math.cos(th); mb[at] = rho * Math.sin(th);
+        }
+        const d = Math.hypot(ms[at], rho);
+        if (d > far) far = d;
+      }
+    }
+    xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n);
+    seg = new Int32Array(Math.max(0, 2 * (n - 1)));
+    for (let i = 0; i + 1 < n; i++) { seg[2 * i] = i; seg[2 * i + 1] = i + 1; }
+    hidePoints = true;
+    model = { four, s: ms, a: ma, b: mb, c: mc, per, primes: list };
+
+    // The prime points themselves sit on the diagonal, so they never move.
+    const bx = new Float64Array(k);
+    for (let i = 0; i < k; i++) bx[i] = (list[i] - tc) * diag * INV3;
+    beads = { pos: bx, primes: list, copies: four ? 4 : 3 };
+
+    const corner = lo <= 2 || !k ? 0 : list[0], top = k ? list[k - 1] * 1.06 : 1;
+    if (four) {
+      const s0 = (corner - tc) * 2, len = top - corner;
+      axes4 = { s0, len };
+      far = Math.max(far, Math.hypot(s0 + len / 2, len * Math.sqrt(0.75)), Math.abs(s0));
+    } else if (k) {
+      axes3 = { from: corner - tc, to: top - tc, ticks: [], shift: tc };
+      far = Math.max(far, Math.abs(corner - tc) * Math.sqrt(3), Math.hypot(top - tc, (corner - tc) * Math.SQRT2));
+    }
+    modelRadius = far || 1;
+    stat = k
+      ? `${k.toLocaleString()} prime${k === 1 ? '' : 's'} between ${lo.toLocaleString()} and ${hi.toLocaleString()}` + (k > 1 ? ` · widest gap ${maxGap}` : '')
+      : `No primes between ${lo.toLocaleString()} and ${hi.toLocaleString()}`;
   } else if (mode === 'shells') {
     const R = hi, R2 = R * R, lo2 = lo * lo, s = sieve(R2 + 1);
     const ax = [], ay = [], az = [], an = [];
@@ -793,7 +861,9 @@ function buildScene() {
 
   // 3D views: centre the points vertically and measure the radius of the ball that holds them.
   let radius = 1;
-  if (zs) {
+  if (model) {
+    radius = modelRadius;              // these are placed afresh on every frame, already centred
+  } else if (zs) {
     let z0 = Infinity, z1 = -Infinity;
     for (let i = 0; i < n; i++) { if (zs[i] < z0) z0 = zs[i]; if (zs[i] > z1) z1 = zs[i]; }
     const mid = n ? (z0 + z1) / 2 : 0;
@@ -810,12 +880,40 @@ function buildScene() {
   const e = Math.max(extent, 1);
   scene = {
     mode, kind: m.kind, n, xs, ys, zs, radius, axes3, stat, vals, key, order, starts, largest,
-    seg, segOrder, segStarts, hidePoints, sz, dotBase,
+    seg, segOrder, segStarts, hidePoints, sz, dotBase, model, beads, axes4,
     freeAspect: false, bounds: { x0: -e, x1: e, y0: -e, y1: e }
   };
   buildPalette();
   updateStats();
 }
+
+// The 3D and 4D curves are stored relative to the diagonal they run along: s is the distance
+// along it and (a, b, c) are the sideways directions. modelPoint turns that into the x, y, z
+// that gets drawn. In 3D the turn is about the diagonal. In 4D it is a turn through the
+// fourth direction c, which is then dropped, leaving the shadow.
+let modelAngle = 0.9;
+const INV2 = Math.SQRT1_2, INV3 = 1 / Math.sqrt(3), INV6 = 1 / Math.sqrt(6), INV12 = 1 / Math.sqrt(12);
+const trig = { c1: 1, s1: 0, c2: 1, s2: 0 };
+function setModelAngle() {
+  trig.c1 = Math.cos(modelAngle); trig.s1 = Math.sin(modelAngle);
+  trig.c2 = Math.cos(0.618 * modelAngle); trig.s2 = Math.sin(0.618 * modelAngle);
+}
+function modelPoint(four, S, a, b, c, out) {
+  let A, B;
+  if (four) {
+    const c1 = b * trig.s1 + c * trig.c1;
+    B = b * trig.c1 - c * trig.s1;
+    A = a * trig.c2 - c1 * trig.s2;
+  } else {
+    A = a * trig.c1 - b * trig.s1;
+    B = a * trig.s1 + b * trig.c1;
+  }
+  out[0] = S * INV3 + A * INV2 + B * INV6;
+  out[1] = S * INV3 - A * INV2 + B * INV6;
+  out[2] = S * INV3 - 2 * B * INV6;
+}
+// The four coordinate axes of 4D space, written in the same (s, a, b, c) terms.
+const AXES4 = [[0.5, INV2, INV6, INV12], [0.5, -INV2, INV6, INV12], [0.5, 0, -2 * INV6, INV12], [0.5, 0, 0, -3 * INV12]];
 
 // Graph-style scenes: one coloured line, an optional grey reference line and optional dots.
 let stair = null;      // samples and per-zero contributions for the staircase, kept between redraws
@@ -950,7 +1048,7 @@ function isDark(hex) {
 // ---------- View ----------
 function fit() {
   if (scene.kind === '3d') {
-    view.scale = 0.4 * Math.min(W, H) / scene.radius;
+    view.scale = (scene.model ? 0.47 : 0.4) * Math.min(W, H) / scene.radius;
     view.yr = 1;
     view.ox = W / 2;
     view.oy = H / 2;
@@ -1115,6 +1213,14 @@ let p3 = { size: 0, x: null, y: null, f: null, band: null };
 const BAND_ALPHA = [0.3, 0.5, 0.75, 1];
 function render3d(limit) {
   const { xs, ys, zs, order, starts, radius: R } = scene;
+  const md = scene.model, w3 = [0, 0, 0];
+  if (md) {
+    setModelAngle();
+    for (let i = 0; i < scene.n; i++) {
+      modelPoint(md.four, md.s[i], md.a[i], md.b[i], md.c[i], w3);
+      xs[i] = w3[0]; ys[i] = w3[1]; zs[i] = w3[2];
+    }
+  }
   if (p3.size < scene.n) {
     p3 = { size: scene.n, x: new Float32Array(scene.n), y: new Float32Array(scene.n), f: new Float32Array(scene.n), band: new Uint8Array(scene.n) };
   }
@@ -1153,6 +1259,24 @@ function render3d(limit) {
         for (const p of ticks) { along(axis, p - shift); ctx.fillText(p, o[0], o[1] + 13); }
       }
     }
+  } else if (state.axes && scene.axes4) {
+    // Shadows of the four axes x, y, z, w leaving the origin; they swing as the curve turns in 4D.
+    const { s0, len } = scene.axes4;
+    modelPoint(true, s0, 0, 0, 0, w3); project(w3[0], w3[1], w3[2], o);
+    const x0 = o[0], y0 = o[1];
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.45)';
+    ctx.fillStyle = dark ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.8)';
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.beginPath();
+    for (let axis = 0; axis < 4; axis++) {
+      const d = AXES4[axis];
+      modelPoint(true, s0 + len * d[0], len * d[1], len * d[2], len * d[3], w3); project(w3[0], w3[1], w3[2], o);
+      ctx.moveTo(x0, y0); ctx.lineTo(o[0], o[1]);
+      ctx.fillText('xyzw'[axis], o[0] + (o[0] - x0) * 0.05, o[1] + (o[1] - y0) * 0.05 + 4);
+    }
+    ctx.stroke();
   } else if (state.axes) {
     ctx.lineWidth = 1;
     ctx.strokeStyle = dark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.25)';
@@ -1164,7 +1288,8 @@ function render3d(limit) {
     ctx.stroke();
   }
 
-  for (let i = 0; i < limit; i++) {
+  const shown = md ? scene.n : limit;       // the curves also draw the part still to come, faintly
+  for (let i = 0; i < shown; i++) {
     project(xs[i], ys[i], zs[i], o);
     p3.x[i] = o[0]; p3.y[i] = o[1]; p3.f[i] = o[2];
     const b = Math.floor((o[3] + R) / (2 * R) * 4);
@@ -1174,8 +1299,16 @@ function render3d(limit) {
   const zoom = Math.max(0.7, Math.sqrt(s / (scene.fitScale || s)));
   const base = state.size * (scene.mode === 'grid3' ? 2.6 : scene.dotBase) * zoom, TAU = Math.PI * 2;
   const { seg, segOrder, segStarts, sz } = scene;
-  ctx.lineWidth = state.size;
+  ctx.lineWidth = state.size * (md ? 1.5 : 1);
   ctx.lineCap = 'round';
+  if (md && limit < scene.n) {
+    ctx.globalAlpha = 0.22;
+    ctx.strokeStyle = dark ? '#ffffff' : '#000000';
+    ctx.beginPath();
+    ctx.moveTo(p3.x[Math.max(0, limit - 1)], p3.y[Math.max(0, limit - 1)]);
+    for (let i = limit; i < scene.n; i++) ctx.lineTo(p3.x[i], p3.y[i]);
+    ctx.stroke();
+  }
   for (let band = 0; band < 4; band++) {
     ctx.globalAlpha = BAND_ALPHA[band];
     if (seg) {
@@ -1215,7 +1348,46 @@ function render3d(limit) {
     }
   }
   ctx.globalAlpha = 1;
+
+  if (scene.beads) {
+    const { pos, primes, copies } = scene.beads;
+    const bx = new Float32Array(pos.length), by = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i++) { project(pos[i], pos[i], pos[i], o); bx[i] = o[0]; by[i] = o[1]; }
+    if (state.dots) {
+      ctx.fillStyle = dark ? '#ffffff' : '#000000';
+      ctx.beginPath();
+      for (let i = 0; i < pos.length; i++) { ctx.moveTo(bx[i] + 3, by[i]); ctx.arc(bx[i], by[i], 3, 0, TAU); }
+      ctx.fill();
+    }
+    if (state.labels) {
+      ctx.fillStyle = dark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.75)';
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      let lx = -1e9, ly = -1e9, lw = 0;
+      for (let i = 0; i < pos.length; i++) {
+        if (bx[i] < -60 || bx[i] > W + 60 || by[i] < -20 || by[i] > H + 20) continue;
+        if (Math.abs(by[i] - ly) < 14 && Math.abs(bx[i] - lx) < lw + 14) continue;
+        const text = '(' + new Array(copies).fill(primes[i]).join(', ') + ')';
+        ctx.fillText(text, bx[i] + 8, by[i] + 4);
+        lx = bx[i]; ly = by[i]; lw = ctx.measureText(text).width;
+      }
+    }
+    // While Animate runs, a dot rides the front of the curve and the status line says where it is.
+    let status = scene.stat;
+    if (animId && limit < scene.n && limit > 0) {
+      const head = limit - 1, j = Math.min(primes.length - 2, Math.floor(head / md.per));
+      ctx.fillStyle = palette[scene.key[head]];
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath(); ctx.arc(p3.x[head], p3.y[head], 11, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(p3.x[head], p3.y[head], 5.5, 0, TAU); ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = dark ? '#ffffff' : '#000000'; ctx.stroke();
+      status = `The dot is between ${primes[j]} and ${primes[j + 1]}`;
+    }
+    if (lastStatus !== status) { $('stats').textContent = status; lastStatus = status; }
+  }
 }
+let lastStatus = null;
 
 function renderCurve() {
   const { scale: s, ox, oy } = view, sy = s * view.yr;
@@ -1304,6 +1476,7 @@ function renderCurve() {
 // ---------- Controls ----------
 function updateStats() {
   const [lo, hi] = state.ranges[state.mode];
+  lastStatus = null;
   if (scene.stat) { $('stats').textContent = scene.stat; return; }
   if (scene.kind === 'curve') {
     // The staircase writes its own line while drawing, because it depends on how many zeros are ready.
@@ -1351,10 +1524,11 @@ function syncControls() {
   $('max').value = b;
   $('desc').textContent = m.desc;
   $('note').textContent = '';
-  $('labels').disabled = m.kind !== 'shape' && !['grid3', 'arcs', 'gaps3'].includes(state.mode);
-  $('dots').disabled = !['arcs', 'zcurve', 'zwave'].includes(state.mode);
+  $('labels').disabled = m.kind !== 'shape' && !['grid3', 'arcs', 'gaps3', 'cork3', 'arcs4'].includes(state.mode);
+  $('dots').disabled = !['arcs', 'zcurve', 'zwave', 'cork3', 'arcs4'].includes(state.mode);
   $('zerosBox').hidden = state.mode !== 'stair';
   $('spinBox').hidden = m.kind !== '3d';
+  $('spinBox').querySelector('span').textContent = state.mode === 'arcs4' ? 'Rotate in 4D' : 'Spin';
   $('hint').textContent = (m.kind === '3d' ? 'Drag to rotate' : 'Drag to pan') + ' · scroll to zoom · double-click to reset';
   $('zerosVal').textContent = state.zeros;
   // "Last digit" only means something when each mark is one prime.
@@ -1438,7 +1612,7 @@ $('reset').addEventListener('click', resetView);
 
 $('play').addEventListener('click', () => {
   if (animId) { stopAnimation(); requestRender(); return; }
-  const duration = state.mode === 'stair' ? 9000 : 5000, t0 = performance.now();
+  const duration = state.mode === 'stair' ? 9000 : (state.mode === 'cork3' || state.mode === 'arcs4') ? 12000 : 5000, t0 = performance.now();
   $('play').textContent = 'Stop';
   const tick = now => {
     reveal = Math.min(1, (now - t0) / duration);
@@ -1526,7 +1700,8 @@ let lastSpin = performance.now();
   const dt = Math.min(0.1, (now - lastSpin) / 1000);
   lastSpin = now;
   if (scene && scene.kind === '3d' && state.spin && !drag) {
-    rot.yaw += dt * 0.25;
+    if (scene.model) modelAngle += dt * (scene.model.four ? 0.5 : 0.7);   // turn the curve itself
+    else rot.yaw += dt * 0.25;
     requestRender();
   }
   requestAnimationFrame(spinTick);
