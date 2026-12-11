@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prime Shapes</title>
+<style>
+  :root {
+    --panel: #14161c;
+    --panel-2: #1c1f27;
+    --line: #2a2e39;
+    --text: #e7e9ee;
+    --muted: #8b90a0;
+    --accent: #7c9cff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: var(--panel);
+    overflow: hidden;
+  }
+  aside {
+    padding: 18px 18px 14px;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  h1 { font-size: 18px; margin: 0; letter-spacing: 0.2px; }
+  h2 {
+    font-size: 11px; font-weight: 600; margin: 0 0 8px;
+    text-transform: uppercase; letter-spacing: 0.9px; color: var(--muted);
+  }
+  section { border-top: 1px solid var(--line); padding-top: 14px; }
+  label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  select, input[type=number] {
+    width: 100%; padding: 7px 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+    font: inherit;
+  }
+  select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 10px; }
+  input[type=color] {
+    width: 100%; height: 34px; padding: 2px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--panel-2); cursor: pointer;
+  }
+  input[type=color]:disabled { opacity: 0.3; cursor: default; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  #desc { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; min-height: 3.6em; }
+  #note { color: #f0b860; font-size: 12px; margin: 6px 0 0; min-height: 1em; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin: 6px 0 0; cursor: pointer; }
+  .check input { accent-color: var(--accent); }
+  .check input:disabled + span { opacity: 0.4; }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  button {
+    padding: 8px 6px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  #legend { font-size: 12px; color: var(--muted); margin-top: 8px; display: none; }
+  #legend b { font-weight: 600; margin-right: 8px; }
+  #stats { margin-top: auto; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 12px; }
+  main { position: relative; min-width: 0; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  canvas.dragging { cursor: grabbing; }
+  .overlay {
+    position: absolute; padding: 4px 9px; border-radius: 6px; font-size: 12px;
+    background: rgba(0,0,0,0.45); color: #fff; pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+  #readout { left: 12px; bottom: 12px; }
+  #hint { right: 12px; bottom: 12px; opacity: 0.75; }
+  @media (max-width: 720px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    main { height: 80vh; }
+    #hint { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<aside>
+  <h1>Prime Shapes</h1>
+
+  <div>
+    <h2>Shape</h2>
+    <select id="mode">
+      <optgroup label="Basic">
+        <option value="squares">Squares</option>
+        <option value="circles">Circles</option>
+        <option value="diamonds">Diamonds</option>
+      </optgroup>
+      <optgroup label="Complex">
+        <option value="ulam">Ulam spiral</option>
+        <option value="sacks">Sacks spiral</option>
+        <option value="polar">Polar spiral</option>
+        <option value="gauss">Gaussian primes</option>
+      </optgroup>
+      <optgroup label="Riemann zeta">
+        <option value="stair">Zeros build the prime staircase</option>
+        <option value="zcurve">Zeta on the critical line (curve)</option>
+        <option value="zwave">Zeta on the critical line (wave)</option>
+      </optgroup>
+    </select>
+    <p id="desc"></p>
+  </div>
+
+  <section>
+    <h2>Range</h2>
+    <div class="row">
+      <div><label for="min">From</label><input id="min" type="number" min="0" step="1"></div>
+      <div><label for="max">To</label><input id="max" type="number" min="0" step="1"></div>
+    </div>
+    <p id="note"></p>
+    <div id="zerosBox" hidden>
+      <label for="zeros">Zeros used: <span id="zerosVal"></span></label>
+      <input id="zeros" type="range" min="0" max="300" step="1" value="30">
+    </div>
+  </section>
+
+  <section>
+    <h2>Colours</h2>
+    <label for="cmode">Colour by</label>
+    <select id="cmode">
+      <option value="gradient">Gradient (colour 1 → colour 2)</option>
+      <option value="solid">Single colour</option>
+      <option value="rainbow">Rainbow</option>
+      <option value="digit">Last digit</option>
+    </select>
+    <div id="legend"></div>
+    <div class="row3">
+      <div><label for="c1">Colour 1</label><input id="c1" type="color" value="#4cc9f0"></div>
+      <div><label for="c2">Colour 2</label><input id="c2" type="color" value="#f72585"></div>
+      <div><label for="bg">Background</label><input id="bg" type="color" value="#0b0d12"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Display</h2>
+    <label for="size">Line / dot size: <span id="sizeVal"></span></label>
+    <input id="size" type="range" min="0.5" max="6" step="0.25" value="1.5">
+    <label class="check"><input id="axes" type="checkbox" checked><span>Show axes</span></label>
+    <label class="check"><input id="labels" type="checkbox" checked><span>Label each prime</span></label>
+  </section>
+
+  <section class="buttons">
+    <button id="play" type="button">Animate</button>
+    <button id="reset" type="button">Reset view</button>
+    <button id="save" type="button">Save PNG</button>
+  </section>
+
+  <div id="stats"></div>
+</aside>
+
+<main>
+  <canvas id="c"></canvas>
+  <div id="readout" class="overlay"></div>
+  <div id="hint" class="overlay">Drag to pan · scroll to zoom · double-click to reset</div>
+</main>
+
+<script>
+'use strict';
+
+// ---------- Shape definitions ----------
+// kind: 'shape' = one outline per prime, 'cells' = grid squares, 'dots' = round points.
+// cap: largest "To" value allowed. def: default [from, to].
+const MODES = {
+  squares: {
+    kind: 'shape', cap: 200000, def: [2, 50],
+    desc: 'Each prime p draws a square through (±p, ±p), so its sides sit p away from the centre in every direction.'
+  },
+  circles: {
+    kind: 'shape', cap: 200000, def: [2, 50],
+    desc: 'Each prime p draws a circle of radius p around the origin.'
+  },
+  diamonds: {
+    kind: 'shape', cap: 200000, def: [2, 50],
+    desc: 'Each prime p draws a diamond with corners at (±p, 0) and (0, ±p).'
+  },
+  ulam: {
+    kind: 'cells', cap: 2000000, def: [1, 40000],
+    desc: 'Whole numbers wind outwards in a square spiral and only the primes are filled in. Diagonal streaks appear.'
+  },
+  sacks: {
+    kind: 'dots', cap: 2000000, def: [1, 30000],
+    desc: 'Each number n sits at distance √n from the centre after √n full turns. Primes line up along curves.'
+  },
+  polar: {
+    kind: 'dots', cap: 2000000, def: [1, 30000],
+    desc: 'Each prime p is placed at distance p and angle p radians. Spiral arms appear, then straight rays as you raise the range.'
+  },
+  gauss: {
+    kind: 'cells', cap: 600, def: [0, 100], minFloor: 0,
+    desc: 'Primes among the complex numbers a + bi. "To" sets how far the grid reaches on each axis; "From" hides points closer than that to the centre.'
+  },
+  stair: {
+    kind: 'curve', cap: 500, def: [1, 100],
+    desc: 'The grey steps count the primes up to x. The coloured curve is Riemann\'s formula using only the first few zeros of the zeta function. Raise "Zeros used" or press Animate to watch the zeros build the steps.'
+  },
+  zcurve: {
+    kind: 'curve', cap: 500, def: [0, 50], minFloor: 0,
+    desc: 'The path of ζ(½ + it) in the complex plane as t runs from "From" to "To". Every pass through the white dot at the centre is a zero of the zeta function.'
+  },
+  zwave: {
+    kind: 'curve', cap: 500, def: [0, 100], minFloor: 0,
+    desc: 'The height Z(t) of zeta along the critical line, for t from "From" to "To". Each crossing of the horizontal axis is a zero, marked with a dot.'
+  }
+};
+
+// Heights of the first 300 zeros of the zeta function on the critical line.
+const ZEROS = [
+  14.134725, 21.022040, 25.010858, 30.424876, 32.935062, 37.586178, 40.918719, 43.327073, 48.005151, 49.773832,
+  52.970321, 56.446248, 59.347044, 60.831779, 65.112544, 67.079811, 69.546402, 72.067158, 75.704691, 77.144840,
+  79.337375, 82.910381, 84.735493, 87.425275, 88.809111, 92.491899, 94.651344, 95.870634, 98.831194, 101.317851,
+  103.725538, 105.446623, 107.168611, 111.029536, 111.874659, 114.320221, 116.226680, 118.790783, 121.370125, 122.946829,
+  124.256819, 127.516684, 129.578704, 131.087689, 133.497737, 134.756510, 138.116042, 139.736209, 141.123707, 143.111846,
+  146.000982, 147.422765, 150.053520, 150.925258, 153.024694, 156.112909, 157.597592, 158.849988, 161.188964, 163.030710,
+  165.537069, 167.184440, 169.094515, 169.911976, 173.411537, 174.754192, 176.441434, 178.377408, 179.916484, 182.207078,
+  184.874468, 185.598784, 187.228923, 189.416159, 192.026656, 193.079727, 195.265397, 196.876482, 198.015310, 201.264752,
+  202.493595, 204.189672, 205.394697, 207.906259, 209.576510, 211.690863, 213.347919, 214.547045, 216.169539, 219.067596,
+  220.714919, 221.430706, 224.007000, 224.983325, 227.421444, 229.337413, 231.250189, 231.987235, 233.693404, 236.524230,
+  237.769820, 239.555478, 241.049158, 242.823272, 244.070898, 247.136990, 248.101990, 249.573690, 251.014948, 253.069987,
+  255.306256, 256.380714, 258.610439, 259.874407, 260.805085, 263.573894, 265.557852, 266.614974, 267.921915, 269.970449,
+  271.494056, 273.459609, 275.587493, 276.452050, 278.250744, 279.229251, 282.465115, 283.211186, 284.835964, 286.667445,
+  287.911921, 289.579855, 291.846291, 293.558434, 294.965370, 295.573255, 297.979277, 299.840326, 301.649325, 302.696750,
+  304.864371, 305.728913, 307.219496, 310.109463, 311.165142, 312.427801, 313.985286, 315.475616, 317.734806, 318.853104,
+  321.160134, 322.144559, 323.466970, 324.862866, 327.443901, 329.033072, 329.953240, 331.474468, 333.645379, 334.211355,
+  336.841850, 338.339993, 339.858217, 341.042261, 342.054878, 344.661703, 346.347871, 347.272678, 349.316261, 350.408419,
+  351.878649, 353.488900, 356.017575, 357.151302, 357.952685, 359.743755, 361.289362, 363.331331, 364.736024, 366.212710,
+  367.993575, 368.968438, 370.050919, 373.061928, 373.864874, 375.825913, 376.324092, 378.436680, 379.872975, 381.484469,
+  383.443529, 384.956117, 385.861301, 387.222890, 388.846128, 391.456084, 392.245083, 393.427744, 395.582870, 396.381854,
+  397.918736, 399.985120, 401.839229, 402.861918, 404.236442, 405.134387, 407.581460, 408.947246, 410.513869, 411.972268,
+  413.262736, 415.018810, 415.455215, 418.387706, 419.861365, 420.643828, 422.076710, 423.716580, 425.069882, 427.208825,
+  428.127914, 430.328745, 431.301307, 432.138642, 433.889218, 436.161006, 437.581698, 438.621739, 439.918442, 441.683199,
+  442.904546, 444.319336, 446.860623, 447.441704, 449.148546, 450.126946, 451.403308, 453.986738, 454.974684, 456.328427,
+  457.903893, 459.513415, 460.087944, 462.065367, 464.057287, 465.671539, 466.570287, 467.439046, 469.536005, 470.773655,
+  472.799175, 473.835232, 475.600339, 476.769015, 478.075264, 478.942182, 481.830339, 482.834783, 483.851427, 485.539148,
+  486.528718, 488.380567, 489.661762, 491.398822, 493.314442, 493.957998, 495.358829, 496.429696, 498.580782, 500.309085,
+  501.604447, 502.276270, 504.499773, 505.415232, 506.464153, 508.800700, 510.264228, 511.562290, 512.623145, 513.668986,
+  515.435057, 517.589669, 518.234223, 520.106310, 521.525193, 522.456696, 523.960531, 525.077386, 527.903642, 528.406214,
+  529.806226, 530.866918, 532.688183, 533.779631, 535.664314, 537.069759, 538.428526, 540.213166, 540.631390, 541.847437
+];
+
+// ---------- Zeta maths ----------
+// zeta(1/2 + it) by Euler-Maclaurin summation; writes [re, im] into out.
+const EM_B = [0, 1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691 / 1307674368000];
+let LN = new Float64Array(0), RS = new Float64Array(0);
+function growTables(n) {
+  if (LN.length > n) return;
+  const size = n + 64;
+  LN = new Float64Array(size); RS = new Float64Array(size);
+  for (let i = 1; i < size; i++) { LN[i] = Math.log(i); RS[i] = 1 / Math.sqrt(i); }
+}
+function zetaCritical(t, out) {
+  const N = Math.floor(Math.abs(t)) + 12;
+  growTables(N);
+  let re = 0, im = 0;
+  for (let n = 1; n < N; n++) {
+    const a = t * LN[n];
+    re += RS[n] * Math.cos(a); im -= RS[n] * Math.sin(a);
+  }
+  const a = t * LN[N];
+  const pr = RS[N] * Math.cos(a), pi = -RS[N] * Math.sin(a);      // N^-s
+  re += pr / 2; im += pi / 2;
+  const dd = 0.25 + t * t;                                        // N^(1-s) / (s-1)
+  re += (N * pr * -0.5 + N * pi * t) / dd;
+  im += (N * pi * -0.5 - N * pr * t) / dd;
+  let fr = pr / N, fi = pi / N, cr = 0.5, ci = t;
+  for (let k = 1; k < EM_B.length; k++) {
+    re += EM_B[k] * (cr * fr - ci * fi);
+    im += EM_B[k] * (cr * fi + ci * fr);
+    for (let j = 2 * k - 1; j <= 2 * k; j++) {
+      const ar = 0.5 + j, nr = cr * ar - ci * t;
+      ci = cr * t + ci * ar; cr = nr;
+    }
+    fr /= N * N; fi /= N * N;
+  }
+  out[0] = re; out[1] = im;
+}
+// Riemann-Siegel theta: Im lnGamma(1/4 + it/2) - (t/2) ln(pi).
+function theta(t) {
+  const y = t / 2;
+  let shift = 0;
+  for (let j = 0; j < 8; j++) shift += Math.atan2(y, 0.25 + j);
+  const wr = 8.25, wi = y, d = wr * wr + wi * wi;
+  let im = (wr - 0.5) * Math.atan2(wi, wr) + wi * 0.5 * Math.log(d) - wi;
+  const ir = wr / d, ii = -wi / d;
+  const i2r = ir * ir - ii * ii, i2i = 2 * ir * ii;
+  const i3i = i2r * ii + i2i * ir, i3r = i2r * ir - i2i * ii;
+  const i5i = i3r * i2i + i3i * i2r;
+  im += ii / 12 - i3i / 360 + i5i / 1260;
+  return im - shift - 0.5 * t * Math.log(Math.PI);
+}
+const ZTMP = [0, 0];
+function hardyZ(t) {
+  zetaCritical(t, ZTMP);
+  const th = theta(t);
+  return Math.cos(th) * ZTMP[0] - Math.sin(th) * ZTMP[1];
+}
+
+// Riemann's explicit formula. J_N(y) = li(y) - sum over the first N zero pairs of
+// 2 Re Ei(rho ln y) - ln 2 + integral term, and pi(x) = sum mu(n)/n J(x^(1/n)).
+// Terms are kept while ln(x)/n >= U_STAR, the point where the zero-free J crosses 0,
+// so the curve with no zeros is continuous.
+const EULER = 0.5772156649015329;
+const MOBIUS = [0, 1, -1, -1, 0, -1, 1, -1, 0, 0, 1, -1, 0, -1, 1, 1, 0];
+function powerTail(wr, wi) {            // Re sum w^k / (k k!)
+  let pr = 1, pi = 0, acc = 0;
+  for (let k = 1; k < 140; k++) {
+    const nr = (pr * wr - pi * wi) / k;
+    pi = (pr * wi + pi * wr) / k; pr = nr;
+    acc += pr / k;
+    if (k > 8 && Math.abs(pr) + Math.abs(pi) < 1e-17) break;
+  }
+  return acc;
+}
+function liExp(u) { return EULER + Math.log(u) + powerTail(u, 0); }     // li(e^u), u > 0
+function trivialTerm(u) {               // integral from u to infinity of dv / (v (e^(2v) - 1))
+  const steps = 280, h = 14 / steps, f = v => 1 / (v * Math.expm1(2 * v));
+  let sum = f(u) + f(u + 14);
+  for (let i = 1; i < steps; i++) sum += f(u + i * h) * (i % 2 ? 4 : 2);
+  return sum * h / 3;
+}
+function reEi(wr, wi) {                 // Re Ei(w) for Im w > 0
+  const d = wr * wr + wi * wi;
+  if (d < 400) return EULER + 0.5 * Math.log(d) + powerTail(wr, wi);
+  const ir = wr / d, ii = -wi / d;
+  let tr = 1, ti = 0, sr = 1, si = 0, prev = 1;
+  for (let k = 1; k < 60; k++) {
+    const nr = (tr * ir - ti * ii) * k, ni = (tr * ii + ti * ir) * k;
+    const mag = Math.abs(nr) + Math.abs(ni);
+    if (mag > prev) break;
+    tr = nr; ti = ni; sr += tr; si += ti; prev = mag;
+    if (mag < 1e-12) break;
+  }
+  const e = Math.exp(wr), er = e * Math.cos(wi), ei = e * Math.sin(wi);
+  return (er * ir - ei * ii) * sr - (er * ii + ei * ir) * si;
+}
+const smoothJ = u => liExp(u) - Math.LN2 + trivialTerm(u);
+const U_STAR = (() => {
+  let a = 0.4, b = 0.6;
+  for (let i = 0; i < 50; i++) { const m = (a + b) / 2; if (smoothJ(m) < 0) a = m; else b = m; }
+  return (a + b) / 2;
+})();
+function stairBase(L) {                 // the formula with no zeros, at x = e^L
+  let v = 0;
+  for (let n = 1; n < MOBIUS.length && L / n >= U_STAR; n++) if (MOBIUS[n]) v += MOBIUS[n] / n * smoothJ(L / n);
+  return v;
+}
+function stairZero(gamma, L) {          // what one pair of zeros adds, at x = e^L
+  let v = 0;
+  for (let n = 1; n < MOBIUS.length && L / n >= U_STAR; n++) if (MOBIUS[n]) v -= 2 * MOBIUS[n] / n * reEi(0.5 * L / n, gamma * L / n);
+  return v;
+}
+// ---------- end zeta maths ----------
+
+const DIGIT_COLOURS = { 1: '#4cc9f0', 3: '#f72585', 7: '#ffd166', 9: '#06d6a0', 2: '#b8bcc8', 5: '#b8bcc8' };
+
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const ctx = canvas.getContext('2d');
+
+const state = {
+  mode: 'squares',
+  ranges: {},          // per-mode [from, to]
+  cmode: 'gradient',
+  c1: '#4cc9f0',
+  c2: '#f72585',
+  bg: '#0b0d12',
+  size: 1.5,
+  axes: true,
+  labels: true,
+  zeros: 30            // zero pairs used by the staircase
+};
+for (const k in MODES) state.ranges[k] = MODES[k].def.slice();
+
+let W = 0, H = 0, dpr = 1;
+// screen x = ox + x*scale, screen y = oy - y*scale*yr (yr stretches the y-axis for graphs)
+const view = { scale: 1, yr: 1, ox: 0, oy: 0 };
+let userMoved = false;
+let scene = null;
+let palette = [];
+let reveal = 1;        // fraction of items drawn (used by the animation)
+let animId = 0;
+
+// ---------- Primes ----------
+let sieveCache = new Uint8Array(0);
+function sieve(n) {
+  if (sieveCache.length > n) return sieveCache;
+  const a = new Uint8Array(n + 1).fill(1);
+  a[0] = 0;
+  if (n >= 1) a[1] = 0;
+  for (let i = 2; i * i <= n; i++) {
+    if (a[i]) for (let j = i * i; j <= n; j += i) a[j] = 0;
+  }
+  sieveCache = a;
+  return a;
+}
+
+// ---------- Scene ----------
+function buildScene() {
+  const mode = state.mode, m = MODES[mode];
+  const [lo, hi] = state.ranges[mode];
+  if (m.kind === 'curve') {
+    scene = buildCurve(mode, lo, hi);
+    buildPalette();
+    updateStats();
+    return;
+  }
+  let n = 0, xs = null, ys = null, vals, extent = 1, largest = null;
+
+  if (mode === 'gauss') {
+    const N = hi, s = sieve(2 * N * N + 1), lo2 = lo * lo;
+    const ax = [], ay = [], an = [];
+    for (let a = -N; a <= N; a++) {
+      for (let b = -N; b <= N; b++) {
+        const nn = a * a + b * b;
+        if (nn < lo2) continue;
+        let ok;
+        if (a === 0 || b === 0) { const q = Math.abs(a + b); ok = s[q] && q % 4 === 3; }
+        else ok = s[nn];
+        if (ok) { ax.push(a); ay.push(b); an.push(nn); }
+      }
+    }
+    n = ax.length;
+    const idx = new Int32Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    idx.sort((p, q) => an[p] - an[q]);         // inside-out, so the animation grows from the centre
+    xs = new Float64Array(n); ys = new Float64Array(n); vals = new Float64Array(n);
+    for (let i = 0; i < n; i++) { xs[i] = ax[idx[i]]; ys[i] = ay[idx[i]]; vals[i] = an[idx[i]]; }
+    extent = N + 1;
+  } else {
+    const s = sieve(hi);
+    if (mode === 'ulam') {
+      const px = [], py = [], pv = [];
+      let x = 0, y = 0, dx = 1, dy = 0, seg = 1, run = 0, turns = 0;
+      for (let k = 1; k <= hi; k++) {
+        if (k >= lo && s[k]) { px.push(x); py.push(y); pv.push(k); }
+        x += dx; y += dy; run++;
+        if (run === seg) {
+          run = 0;
+          const t = dx; dx = -dy; dy = t;      // turn left
+          turns++;
+          if (turns % 2 === 0) seg++;
+        }
+      }
+      n = pv.length;
+      xs = Float64Array.from(px); ys = Float64Array.from(py); vals = Float64Array.from(pv);
+      extent = Math.ceil(Math.sqrt(hi)) / 2 + 1;
+    } else {
+      const list = [];
+      for (let i = Math.max(2, lo); i <= hi; i++) if (s[i]) list.push(i);
+      n = list.length;
+      vals = Float64Array.from(list);
+      if (mode === 'sacks') {
+        xs = new Float64Array(n); ys = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const r = Math.sqrt(list[i]), th = 2 * Math.PI * r;
+          xs[i] = r * Math.cos(th); ys[i] = r * Math.sin(th);
+        }
+        extent = Math.sqrt(hi) + 1;
+      } else if (mode === 'polar') {
+        xs = new Float64Array(n); ys = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          xs[i] = list[i] * Math.cos(list[i]); ys[i] = list[i] * Math.sin(list[i]);
+        }
+        extent = n ? list[n - 1] : 1;
+      } else {
+        extent = n ? list[n - 1] : 1;
+      }
+    }
+    largest = n ? vals[n - 1] : null;
+  }
+
+  // Colour bucket for every item, then group items by bucket so each colour is one draw call.
+  const key = new Uint8Array(n);
+  if (state.cmode === 'digit') {
+    for (let i = 0; i < n; i++) key[i] = vals[i] % 10;
+  } else if (state.cmode !== 'solid' && n > 1) {
+    for (let i = 0; i < n; i++) key[i] = Math.floor(i / (n - 1) * 255);
+  }
+  const starts = new Int32Array(257);
+  for (let i = 0; i < n; i++) starts[key[i] + 1]++;
+  for (let b = 0; b < 256; b++) starts[b + 1] += starts[b];
+  const fillPos = starts.slice(0, 256);
+  const order = new Int32Array(n);
+  for (let i = 0; i < n; i++) order[fillPos[key[i]]++] = i;
+
+  const e = Math.max(extent, 1);
+  scene = {
+    mode, kind: m.kind, n, xs, ys, vals, key, order, starts, largest,
+    freeAspect: false, bounds: { x0: -e, x1: e, y0: -e, y1: e }
+  };
+  buildPalette();
+  updateStats();
+}
+
+// Graph-style scenes: one coloured line, an optional grey reference line and optional dots.
+let stair = null;      // samples and per-zero contributions for the staircase, kept between redraws
+function buildCurve(mode, lo, hi) {
+  const sc = { mode, kind: 'curve', main: null, ref: null, markers: null, freeAspect: true, bounds: null };
+  if (mode === 'stair') {
+    const x0 = lo < 2 ? 1.5 : lo;
+    const n = Math.min(3000, Math.max(600, Math.round((hi - x0) * 12)));
+    const cacheKey = x0 + ':' + hi + ':' + n;
+    if (!stair || stair.key !== cacheKey) {
+      const xs = new Float64Array(n + 1), lnx = new Float64Array(n + 1), base = new Float64Array(n + 1);
+      for (let i = 0; i <= n; i++) {
+        xs[i] = x0 + (hi - x0) * i / n;
+        lnx[i] = Math.log(xs[i]);
+        base[i] = stairBase(lnx[i]);
+      }
+      stair = { key: cacheKey, xs, lnx, base, contribs: [], cum: Float64Array.from(base), cumN: 0 };
+    }
+    const s = sieve(hi);
+    let c = 0;
+    for (let i = 2; i <= x0; i++) if (s[i]) c++;
+    const rx = [x0], ry = [c];
+    for (let p = Math.floor(x0) + 1; p <= hi; p++) if (s[p]) { rx.push(p, p); ry.push(c, c + 1); c++; }
+    rx.push(hi); ry.push(c);
+    sc.ref = { xs: rx, ys: ry };
+    sc.main = { xs: stair.xs, ys: stair.cum };
+    sc.primeCount = c;
+    sc.bounds = { x0, x1: hi, y0: ry[0] - 1, y1: c + 1 };
+  } else {
+    const n = Math.min(20000, Math.max(400, Math.round((hi - lo) * 40)));
+    const xs = new Float64Array(n + 1), ys = new Float64Array(n + 1), out = [0, 0];
+    let bx0 = 0, bx1 = 0, by0 = 0, by1 = 0;
+    for (let i = 0; i <= n; i++) {
+      const t = lo + (hi - lo) * i / n;
+      zetaCritical(t, out);
+      if (mode === 'zcurve') { xs[i] = out[0]; ys[i] = out[1]; }
+      else { const th = theta(t); xs[i] = t; ys[i] = Math.cos(th) * out[0] - Math.sin(th) * out[1]; }
+      if (xs[i] < bx0) bx0 = xs[i]; if (xs[i] > bx1) bx1 = xs[i];
+      if (ys[i] < by0) by0 = ys[i]; if (ys[i] > by1) by1 = ys[i];
+    }
+    const zs = ZEROS.filter(g => g >= lo && g <= hi);
+    sc.zeroCount = zs.length;
+    sc.main = { xs, ys };
+    if (mode === 'zcurve') {
+      sc.freeAspect = false;
+      sc.markers = { xs: [0], ys: [0] };
+      sc.bounds = { x0: bx0, x1: bx1, y0: by0, y1: by1 };
+    } else {
+      sc.markers = { xs: zs, ys: zs.map(() => 0) };
+      sc.bounds = { x0: lo, x1: hi, y0: by0, y1: by1 };
+    }
+  }
+  return sc;
+}
+
+// Work out more zero contributions (for a few milliseconds at most) and return how many are in the curve.
+function stairAdvance(target) {
+  const c = stair, t0 = performance.now(), n = c.xs.length;
+  while (c.contribs.length < target && performance.now() - t0 < 12) {
+    const g = ZEROS[c.contribs.length], a = new Float64Array(n);
+    for (let i = 0; i < n; i++) a[i] = stairZero(g, c.lnx[i]);
+    c.contribs.push(a);
+  }
+  const ready = Math.min(target, c.contribs.length);
+  if (ready < c.cumN) { c.cum.set(c.base); c.cumN = 0; }
+  for (; c.cumN < ready; c.cumN++) {
+    const a = c.contribs[c.cumN];
+    for (let i = 0; i < n; i++) c.cum[i] += a[i];
+  }
+  return ready;
+}
+
+function hexToRgb(hex) {
+  const v = parseInt(hex.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+function buildPalette() {
+  palette = new Array(256);
+  if (state.cmode === 'gradient' || (state.cmode === 'digit' && scene.kind === 'curve')) {
+    const a = hexToRgb(state.c1), b = hexToRgb(state.c2);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      palette[i] = `rgb(${Math.round(a[0] + (b[0] - a[0]) * t)},${Math.round(a[1] + (b[1] - a[1]) * t)},${Math.round(a[2] + (b[2] - a[2]) * t)})`;
+    }
+  } else if (state.cmode === 'rainbow') {
+    for (let i = 0; i < 256; i++) palette[i] = `hsl(${(i / 255 * 300).toFixed(1)}, 85%, 58%)`;
+  } else if (state.cmode === 'digit') {
+    palette.fill('#b8bcc8');
+    for (const d in DIGIT_COLOURS) palette[d] = DIGIT_COLOURS[d];
+  } else {
+    palette.fill(state.c1);
+  }
+}
+
+function isDark(hex) {
+  const [r, g, b] = hexToRgb(hex);
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 140;
+}
+
+// ---------- View ----------
+function fit() {
+  const b = scene.bounds;
+  const bw = (b.x1 - b.x0) || 1, bh = (b.y1 - b.y0) || 1;
+  if (scene.freeAspect) {
+    view.scale = 0.92 * W / bw;
+    view.yr = (0.86 * H / bh) / view.scale;
+  } else {
+    view.scale = 0.92 * Math.min(W / bw, H / bh);
+    view.yr = 1;
+  }
+  view.ox = W / 2 - (b.x0 + b.x1) / 2 * view.scale;
+  view.oy = H / 2 + (b.y0 + b.y1) / 2 * view.scale * view.yr;
+  userMoved = false;
+}
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  W = Math.max(1, r.width); H = Math.max(1, r.height);
+  dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  if (scene && !userMoved) fit();
+  requestRender();
+}
+
+// ---------- Drawing ----------
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+function drawAxes() {
+  const { scale: s, ox, oy } = view;
+  const dark = isDark(state.bg);
+  const lineCol = dark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.3)';
+  const textCol = dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = lineCol;
+  ctx.beginPath();
+  const ax = Math.round(ox) + 0.5, ay = Math.round(oy) + 0.5;
+  ctx.moveTo(0, ay); ctx.lineTo(W, ay);
+  ctx.moveTo(ax, 0); ctx.lineTo(ax, H);
+
+  const step = niceStep(80 / s);
+  const fmt = v => String(+v.toPrecision(10));
+  ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillStyle = textCol;
+  const labelY = Math.min(Math.max(oy + 15, 13), H - 5);
+  const labelX = Math.min(Math.max(ox + 6, 4), W - 40);
+
+  ctx.textAlign = 'center';
+  for (let v = Math.ceil(-ox / s / step) * step; v <= (W - ox) / s; v += step) {
+    if (Math.abs(v) < step / 2) continue;
+    const x = ox + v * s;
+    ctx.moveTo(x, ay - 3); ctx.lineTo(x, ay + 3);
+    ctx.fillText(fmt(v), x, labelY);
+  }
+  ctx.textAlign = 'left';
+  const sy = s * view.yr, stepY = niceStep(60 / sy);
+  for (let v = Math.ceil((oy - H) / sy / stepY) * stepY; v <= oy / sy; v += stepY) {
+    if (Math.abs(v) < stepY / 2) continue;
+    const y = oy - v * sy;
+    ctx.moveTo(ax - 3, y); ctx.lineTo(ax + 3, y);
+    ctx.fillText(fmt(v), labelX, y + 4);
+  }
+  ctx.stroke();
+}
+
+function drawPrimeLabels(limit) {
+  // One number per prime where its outline crosses the positive x-axis; skipped when they would overlap.
+  const { scale: s, ox, oy } = view;
+  ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.textAlign = 'left';
+  let lastRight = -Infinity;
+  for (let i = 0; i < limit; i++) {
+    const x = ox + scene.vals[i] * s + 3;
+    if (x > W) break;
+    if (x < 0 || x < lastRight + 5) continue;
+    const text = String(scene.vals[i]);
+    ctx.fillStyle = palette[scene.key[i]];
+    ctx.fillText(text, x, oy - 5);
+    lastRight = x + ctx.measureText(text).width;
+  }
+}
+
+function render() {
+  if (!scene) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = state.bg;
+  ctx.fillRect(0, 0, W, H);
+  if (state.axes) drawAxes();
+  if (scene.kind === 'curve') { renderCurve(); return; }
+
+  const { scale: s, ox, oy } = view;
+  const { kind, mode, xs, ys, vals, order, starts, n } = scene;
+  const limit = Math.ceil(n * reveal);
+  const TAU = Math.PI * 2;
+
+  ctx.lineWidth = state.size;
+  ctx.lineJoin = 'miter';
+  const side = Math.max(1, s * 0.9);                 // grid cells
+  const dot = Math.max(state.size, s * 0.7);         // round points
+  const pad = Math.max(side, dot);
+
+  for (let b = 0; b < 256; b++) {
+    const from = starts[b], to = starts[b + 1];
+    if (from === to) continue;
+    ctx.beginPath();
+    for (let k = from; k < to; k++) {
+      const i = order[k];
+      if (i >= limit) break;
+      if (kind === 'shape') {
+        const r = vals[i] * s;
+        if (mode === 'squares') {
+          ctx.rect(ox - r, oy - r, 2 * r, 2 * r);
+        } else if (mode === 'circles') {
+          ctx.moveTo(ox + r, oy);
+          ctx.arc(ox, oy, r, 0, TAU);
+        } else {
+          ctx.moveTo(ox + r, oy); ctx.lineTo(ox, oy - r);
+          ctx.lineTo(ox - r, oy); ctx.lineTo(ox, oy + r);
+          ctx.closePath();
+        }
+      } else {
+        const x = ox + xs[i] * s, y = oy - ys[i] * s;
+        if (x < -pad || y < -pad || x > W + pad || y > H + pad) continue;
+        if (kind === 'cells') {
+          ctx.rect(x - side / 2, y - side / 2, side, side);
+        } else if (dot < 3) {
+          ctx.rect(x - dot / 2, y - dot / 2, dot, dot);
+        } else {
+          ctx.moveTo(x + dot / 2, y);
+          ctx.arc(x, y, dot / 2, 0, TAU);
+        }
+      }
+    }
+    if (kind === 'shape') { ctx.strokeStyle = palette[b]; ctx.stroke(); }
+    else { ctx.fillStyle = palette[b]; ctx.fill(); }
+  }
+
+  if (kind === 'shape' && state.labels) drawPrimeLabels(limit);
+}
+
+function renderCurve() {
+  const { scale: s, ox, oy } = view, sy = s * view.yr;
+  const dark = isDark(state.bg);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (scene.ref) {
+    const r = scene.ref;
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.moveTo(ox + r.xs[0] * s, oy - r.ys[0] * sy);
+    for (let i = 1; i < r.xs.length; i++) ctx.lineTo(ox + r.xs[i] * s, oy - r.ys[i] * sy);
+    ctx.stroke();
+  }
+
+  const { xs, ys } = scene.main;
+  let count = xs.length;
+  if (scene.mode === 'stair') {
+    // Here the animation adds zeros one at a time instead of tracing the line.
+    const target = animId ? Math.round(reveal * state.zeros) : state.zeros;
+    const ready = stairAdvance(target);
+    const hi = state.ranges.stair[1];
+    $('stats').textContent = `${scene.primeCount} primes up to ${hi} · curve built from ${ready} zero${ready === 1 ? '' : 's'}` +
+      (ready < target ? ' (working…)' : '');
+    if (ready < target && !animId) requestRender();
+  } else {
+    count = Math.max(2, Math.ceil(count * reveal));
+  }
+
+  ctx.lineWidth = state.size;
+  const total = xs.length - 1, segs = count - 1;
+  if (state.cmode === 'solid') {
+    ctx.strokeStyle = palette[0];
+    ctx.beginPath();
+    ctx.moveTo(ox + xs[0] * s, oy - ys[0] * sy);
+    for (let i = 1; i <= segs; i++) ctx.lineTo(ox + xs[i] * s, oy - ys[i] * sy);
+    ctx.stroke();
+  } else {
+    let j = 0;
+    for (let b = 0; b < 256 && j < segs; b++) {
+      const end = Math.min(segs, Math.ceil((b + 1) / 256 * total));
+      if (end <= j) continue;
+      ctx.strokeStyle = palette[b];
+      ctx.beginPath();
+      ctx.moveTo(ox + xs[j] * s, oy - ys[j] * sy);
+      for (let i = j + 1; i <= end; i++) ctx.lineTo(ox + xs[i] * s, oy - ys[i] * sy);
+      ctx.stroke();
+      j = end;
+    }
+  }
+
+  if (scene.markers) {
+    const mk = scene.markers;
+    ctx.fillStyle = dark ? '#ffffff' : '#000000';
+    ctx.beginPath();
+    for (let i = 0; i < mk.xs.length; i++) {
+      const x = ox + mk.xs[i] * s, y = oy - mk.ys[i] * sy;
+      if (x < -5 || x > W + 5) continue;
+      ctx.moveTo(x + 3, y);
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+}
+
+// ---------- Controls ----------
+function updateStats() {
+  const [lo, hi] = state.ranges[state.mode];
+  if (scene.kind === 'curve') {
+    // The staircase writes its own line while drawing, because it depends on how many zeros are ready.
+    if (scene.mode !== 'stair') {
+      const k = scene.zeroCount;
+      $('stats').textContent = `${k} zero${k === 1 ? '' : 's'} of zeta between t = ${lo} and t = ${hi}`;
+    }
+    return;
+  }
+  const count = scene.n.toLocaleString();
+  let text;
+  if (state.mode === 'gauss') {
+    text = `${count} Gaussian primes on a grid reaching ±${hi}`;
+  } else if (scene.n === 0) {
+    text = `No primes between ${lo.toLocaleString()} and ${hi.toLocaleString()}`;
+  } else {
+    text = `${count} prime${scene.n === 1 ? '' : 's'} between ${lo.toLocaleString()} and ${hi.toLocaleString()} · largest ${scene.largest.toLocaleString()}`;
+  }
+  $('stats').textContent = text;
+}
+
+function readRange() {
+  const m = MODES[state.mode];
+  const floor = m.minFloor !== undefined ? m.minFloor : 1;
+  let a = parseInt($('min').value, 10), b = parseInt($('max').value, 10);
+  if (!Number.isFinite(a)) a = floor;
+  if (!Number.isFinite(b)) b = m.def[1];
+  let note = '';
+  if (b > m.cap) { b = m.cap; note = `"To" is limited to ${m.cap.toLocaleString()} for this shape.`; }
+  a = Math.max(floor, a);
+  b = Math.max(floor, b);
+  if (a > b) { const t = a; a = b; b = t; }
+  if (m.kind === 'curve' && b < a + 1) {       // graphs need a range with some width
+    if (a + 1 <= m.cap) b = a + 1; else a = b - 1;
+  }
+  state.ranges[state.mode] = [a, b];
+  $('note').textContent = note;
+}
+
+function syncControls() {
+  const m = MODES[state.mode];
+  const [a, b] = state.ranges[state.mode];
+  $('mode').value = state.mode;
+  $('min').value = a;
+  $('max').value = b;
+  $('desc').textContent = m.desc;
+  $('note').textContent = '';
+  $('labels').disabled = m.kind !== 'shape';
+  $('zerosBox').hidden = state.mode !== 'stair';
+  $('zerosVal').textContent = state.zeros;
+  // "Last digit" only means something when each mark is one prime.
+  const digitOption = $('cmode').querySelector('option[value=digit]');
+  digitOption.disabled = m.kind === 'curve';
+  if (m.kind === 'curve' && state.cmode === 'digit') state.cmode = 'gradient';
+  $('cmode').value = state.cmode;
+  $('c1').disabled = state.cmode === 'rainbow' || state.cmode === 'digit';
+  $('c2').disabled = state.cmode !== 'gradient';
+  $('sizeVal').textContent = state.size;
+  const legend = $('legend');
+  if (state.cmode === 'digit') {
+    legend.style.display = 'block';
+    legend.innerHTML = 'Ends in ' + [1, 3, 7, 9].map(d => `<b style="color:${DIGIT_COLOURS[d]}">${d}</b>`).join('');
+  } else {
+    legend.style.display = 'none';
+  }
+}
+
+function stopAnimation() {
+  if (animId) cancelAnimationFrame(animId);
+  animId = 0;
+  reveal = 1;
+  $('play').textContent = 'Animate';
+}
+
+function rebuild(refit) {
+  stopAnimation();
+  buildScene();
+  if (refit) fit();
+  requestRender();
+}
+
+let rangeTimer = 0;
+function onRangeInput() {
+  clearTimeout(rangeTimer);
+  rangeTimer = setTimeout(() => { readRange(); rebuild(true); }, 150);
+}
+$('min').addEventListener('input', onRangeInput);
+$('max').addEventListener('input', onRangeInput);
+for (const id of ['min', 'max']) {
+  $(id).addEventListener('change', () => {
+    clearTimeout(rangeTimer);
+    readRange();
+    const note = $('note').textContent;
+    syncControls();
+    $('note').textContent = note;
+    rebuild(true);
+  });
+}
+
+$('mode').addEventListener('change', e => {
+  state.mode = e.target.value;
+  history.replaceState(null, '', '#' + state.mode);
+  syncControls();
+  rebuild(true);
+});
+$('cmode').addEventListener('change', e => { state.cmode = e.target.value; syncControls(); rebuild(false); });
+$('c1').addEventListener('input', e => { state.c1 = e.target.value; buildPalette(); requestRender(); });
+$('c2').addEventListener('input', e => { state.c2 = e.target.value; buildPalette(); requestRender(); });
+$('bg').addEventListener('input', e => { state.bg = e.target.value; requestRender(); });
+$('size').addEventListener('input', e => { state.size = parseFloat(e.target.value); $('sizeVal').textContent = state.size; requestRender(); });
+$('zeros').addEventListener('input', e => {
+  stopAnimation();
+  state.zeros = parseInt(e.target.value, 10);
+  $('zerosVal').textContent = state.zeros;
+  requestRender();
+});
+$('axes').addEventListener('change', e => { state.axes = e.target.checked; requestRender(); });
+$('labels').addEventListener('change', e => { state.labels = e.target.checked; requestRender(); });
+
+$('reset').addEventListener('click', () => { fit(); requestRender(); });
+
+$('play').addEventListener('click', () => {
+  if (animId) { stopAnimation(); requestRender(); return; }
+  const duration = state.mode === 'stair' ? 9000 : 5000, t0 = performance.now();
+  $('play').textContent = 'Stop';
+  const tick = now => {
+    reveal = Math.min(1, (now - t0) / duration);
+    render();
+    if (reveal < 1) animId = requestAnimationFrame(tick);
+    else { stopAnimation(); requestRender(); }
+  };
+  animId = requestAnimationFrame(tick);
+});
+
+$('save').addEventListener('click', () => {
+  render();
+  canvas.toBlob(blob => {
+    const [a, b] = state.ranges[state.mode];
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `primes-${state.mode}-${a}-${b}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+});
+
+// ---------- Pan and zoom ----------
+let drag = null;
+canvas.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY };
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add('dragging');
+});
+canvas.addEventListener('pointermove', e => {
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  if (drag) {
+    view.ox += e.clientX - drag.x;
+    view.oy += e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    userMoved = true;
+    requestRender();
+  }
+  const sy = view.scale * view.yr;
+  const wx = (mx - view.ox) / view.scale, wy = (view.oy - my) / sy;
+  const digits = sc => sc > 40 ? 2 : sc > 4 ? 1 : 0;
+  const names = { zcurve: ['Re', 'Im'], zwave: ['t', 'Z'], stair: ['x', 'count'] }[state.mode] || ['x', 'y'];
+  $('readout').textContent = `${names[0]} ${wx.toFixed(digits(view.scale))}   ${names[1]} ${wy.toFixed(digits(sy))}`;
+});
+const endDrag = () => { drag = null; canvas.classList.remove('dragging'); };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointerleave', () => { if (!drag) $('readout').textContent = ''; });
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  let f = Math.exp(-e.deltaY * 0.0015);
+  const next = Math.min(1e4, Math.max(1e-6, view.scale * f));
+  f = next / view.scale;
+  view.ox = mx - (mx - view.ox) * f;
+  view.oy = my - (my - view.oy) * f;
+  view.scale = next;
+  userMoved = true;
+  requestRender();
+}, { passive: false });
+
+canvas.addEventListener('dblclick', () => { fit(); requestRender(); });
+
+// ---------- Start ----------
+const startMode = location.hash.slice(1);
+if (MODES[startMode]) state.mode = startMode;
+syncControls();
+buildScene();
+new ResizeObserver(resize).observe(canvas.parentElement);
+resize();
+</script>
+</body>
+</html>
