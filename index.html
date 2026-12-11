@@ -112,6 +112,13 @@
         <option value="helix">Prime helix</option>
         <option value="sphere">Sphere spiral</option>
         <option value="pyramid">Ulam pyramid</option>
+        <option value="shells">Prime shells</option>
+        <option value="gaps3">Gap crystal</option>
+        <option value="torus">Prime torus</option>
+        <option value="gbowl">Gaussian bowl</option>
+        <option value="skyline">Gap skyline</option>
+        <option value="walk">Prime walk</option>
+        <option value="zland">Zeta landscape</option>
       </optgroup>
       <optgroup label="Riemann zeta">
         <option value="stair">Zeros build the prime staircase</option>
@@ -240,6 +247,34 @@ const MODES = {
     kind: '3d', cap: 500000, def: [1, 20000],
     desc: 'The Ulam spiral with each ring of the square spiral one step lower than the last, so it forms a pyramid with the diagonal streaks running down its faces.'
   },
+  shells: {
+    kind: '3d', cap: 40, def: [0, 14], minFloor: 0,
+    desc: 'A dot at every whole-number point (a, b, c) where a² + b² + c² is prime, out to distance "To". Each prime makes one spherical shell, and primes that leave remainder 7 when divided by 8 make none.'
+  },
+  gaps3: {
+    kind: '3d', cap: 2000000, def: [2, 100000], noDigit: true,
+    desc: 'Each prime is plotted by the three gaps that follow it: (gap 1, gap 2, gap 3). Bigger dots are gap patterns that happen more often. Whole slices stay empty because of how primes sit around multiples of 6.'
+  },
+  torus: {
+    kind: '3d', cap: 500000, def: [1, 30000],
+    desc: 'The prime helix bent round into a ring: each prime p sits at angle p radians around the tube, and travels once around the ring over the whole range.'
+  },
+  gbowl: {
+    kind: '3d', cap: 300, def: [0, 60], minFloor: 0,
+    desc: 'The Gaussian primes a + bi, lifted so that points further from the centre sit higher. The four-way pattern becomes a bowl.'
+  },
+  skyline: {
+    kind: '3d', cap: 500000, def: [1, 20000],
+    desc: 'The Ulam spiral as a city: each prime is a tower, and its height is the gap to the next prime.'
+  },
+  walk: {
+    kind: '3d', cap: 1000000, def: [2, 50000],
+    desc: 'A path that takes one step per prime. The direction (left, right, forward, back, up or down) is set by the remainder when the prime is divided by 7.'
+  },
+  zland: {
+    kind: '3d', cap: 200, def: [0, 50], minFloor: 0, noDigit: true,
+    desc: 'The size of the zeta function drawn as a surface, for t from "From" to "To". The spike is the pole at 1, and each pit along the middle is a zero on the critical line.'
+  },
   stair: {
     kind: 'curve', cap: 500, def: [1, 100],
     desc: 'The grey steps count the primes up to x. The coloured curve is Riemann\'s formula using only the first few zeros of the zeta function. Raise "Zeros used" or press Animate to watch the zeros build the steps.'
@@ -337,6 +372,33 @@ function theta(t) {
   const i5i = i3r * i2i + i3i * i2r;
   im += ii / 12 - i3i / 360 + i5i / 1260;
   return im - shift - 0.5 * t * Math.log(Math.PI);
+}
+// zeta(sigma + it) for any sigma, by the same method.
+function zetaAt(sigma, t, out) {
+  const N = Math.floor(Math.abs(t)) + 14;
+  growTables(N);
+  let re = 0, im = 0;
+  for (let n = 1; n < N; n++) {
+    const a = t * LN[n], m = Math.exp(-sigma * LN[n]);
+    re += m * Math.cos(a); im -= m * Math.sin(a);
+  }
+  const a = t * LN[N], m = Math.exp(-sigma * LN[N]);
+  const pr = m * Math.cos(a), pi = -m * Math.sin(a);
+  re += pr / 2; im += pi / 2;
+  const dr = sigma - 1, dd = dr * dr + t * t;
+  re += (N * pr * dr + N * pi * t) / dd;
+  im += (N * pi * dr - N * pr * t) / dd;
+  let fr = pr / N, fi = pi / N, cr = sigma, ci = t;
+  for (let k = 1; k < EM_B.length; k++) {
+    re += EM_B[k] * (cr * fr - ci * fi);
+    im += EM_B[k] * (cr * fi + ci * fr);
+    for (let j = 2 * k - 1; j <= 2 * k; j++) {
+      const ar = sigma + j, nr = cr * ar - ci * t;
+      ci = cr * t + ci * ar; cr = nr;
+    }
+    fr /= N * N; fi /= N * N;
+  }
+  out[0] = re; out[1] = im;
 }
 const ZTMP = [0, 0];
 function hardyZ(t) {
@@ -459,8 +521,10 @@ function buildScene() {
     return;
   }
   let n = 0, xs = null, ys = null, zs = null, vals, extent = 1, largest = null, axes3 = null, stat = null;
+  // Extras for the 3D views: line segments between points, per-point colour (0..1) and size.
+  let seg = null, hidePoints = false, customKey = null, sz = null, dotBase = 1.4, centreXY = false;
 
-  if (mode === 'gauss') {
+  if (mode === 'gauss' || mode === 'gbowl') {
     const N = hi, s = sieve(2 * N * N + 1), lo2 = lo * lo;
     const ax = [], ay = [], an = [];
     for (let a = -N; a <= N; a++) {
@@ -480,19 +544,68 @@ function buildScene() {
     xs = new Float64Array(n); ys = new Float64Array(n); vals = new Float64Array(n);
     for (let i = 0; i < n; i++) { xs[i] = ax[idx[i]]; ys[i] = ay[idx[i]]; vals[i] = an[idx[i]]; }
     extent = N + 1;
+    if (mode === 'gbowl') {
+      zs = new Float64Array(n);
+      for (let i = 0; i < n; i++) zs[i] = 0.9 * vals[i] / (N || 1);
+    }
+  } else if (mode === 'shells') {
+    const R = hi, R2 = R * R, lo2 = lo * lo, s = sieve(R2 + 1);
+    const ax = [], ay = [], az = [], an = [];
+    for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) for (let c = -R; c <= R; c++) {
+      const nn = a * a + b * b + c * c;
+      if (nn > R2 || nn < lo2 || !s[nn]) continue;
+      ax.push(a); ay.push(b); az.push(c); an.push(nn);
+    }
+    n = ax.length;
+    const idx = new Int32Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    idx.sort((p, q) => an[p] - an[q]);           // inner shells first
+    xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n); vals = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const j = idx[i]; xs[i] = ax[j]; ys[i] = ay[j]; zs[i] = az[j]; vals[i] = an[j]; }
+    let made = 0, missing = 0;
+    for (let q = Math.max(2, lo2); q <= R2; q++) if (s[q]) { if (q % 8 === 7) missing++; else made++; }
+    stat = `${n.toLocaleString()} dots on ${made} shell${made === 1 ? '' : 's'} · ${missing} prime${missing === 1 ? '' : 's'} in range make no shell`;
+  } else if (mode === 'zland') {
+    // Grid over sigma (-0.5 to 1.5, critical line in the middle) and t; height is ln|zeta|, clipped.
+    const cols = 41, rows = Math.min(600, Math.max(80, Math.round((hi - lo) * 8))) + 1;
+    const length = Math.min(4.5, Math.max(1.6, (hi - lo) / 50 * 3.2)), out = [0, 0];
+    n = cols * rows;
+    xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n); customKey = new Float32Array(n);
+    for (let r = 0, i = 0; r < rows; r++) {
+      const t = lo + (hi - lo) * r / (rows - 1);
+      for (let c = 0; c < cols; c++, i++) {
+        const sigma = -0.5 + 2 * c / (cols - 1);
+        zetaAt(sigma, t, out);
+        const mag = Math.hypot(out[0], out[1]);
+        let h = Number.isFinite(mag) ? Math.log(mag) : 2;
+        h = h > 2 ? 2 : h < -3 ? -3 : h;
+        xs[i] = sigma - 0.5; ys[i] = (r / (rows - 1) - 0.5) * length; zs[i] = h * 0.2;
+        customKey[i] = (h + 3) / 5;
+      }
+    }
+    const stride = Math.max(1, Math.round(rows / 100)), pairs = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (r + 1 < rows) pairs.push(i, i + cols);
+      if (c + 1 < cols && r % stride === 0) pairs.push(i, i + 1);
+    }
+    seg = Int32Array.from(pairs);
+    hidePoints = true;
+    const zc = ZEROS.filter(g => g >= lo && g <= hi).length;
+    stat = `${zc} zero${zc === 1 ? '' : 's'} of zeta between t = ${lo} and t = ${hi}, each one a pit along the middle`;
   } else {
     const s = sieve(hi);
-    if (mode === 'ulam' || mode === 'pyramid') {
+    if (mode === 'ulam' || mode === 'pyramid' || mode === 'skyline') {
       const px = [], py = [], pv = [];
-      let x = 0, y = 0, dx = 1, dy = 0, seg = 1, run = 0, turns = 0;
+      let x = 0, y = 0, dx = 1, dy = 0, side = 1, run = 0, turns = 0;
       for (let k = 1; k <= hi; k++) {
         if (k >= lo && s[k]) { px.push(x); py.push(y); pv.push(k); }
         x += dx; y += dy; run++;
-        if (run === seg) {
+        if (run === side) {
           run = 0;
           const t = dx; dx = -dy; dy = t;      // turn left
           turns++;
-          if (turns % 2 === 0) seg++;
+          if (turns % 2 === 0) side++;
         }
       }
       n = pv.length;
@@ -501,6 +614,33 @@ function buildScene() {
       if (mode === 'pyramid') {
         zs = new Float64Array(n);
         for (let i = 0; i < n; i++) zs[i] = -0.8 * Math.max(Math.abs(xs[i]), Math.abs(ys[i]));
+      }
+      if (mode === 'skyline') {
+        // Two points per prime (ground and rooftop) joined by a line.
+        const k = n, big = sieve(hi + 2000);
+        let next = hi + 1;
+        while (next < big.length && !big[next]) next++;
+        const gaps = new Float64Array(k);
+        let maxGap = 1;
+        for (let i = 0; i < k; i++) {
+          gaps[i] = (i + 1 < k ? pv[i + 1] : next) - pv[i];
+          if (gaps[i] > maxGap) maxGap = gaps[i];
+        }
+        n = 2 * k;
+        const bx = xs, by = ys, bv = vals;
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n); vals = new Float64Array(n);
+        customKey = new Float32Array(n); seg = new Int32Array(n);
+        for (let i = 0; i < k; i++) {
+          xs[2 * i] = xs[2 * i + 1] = bx[i]; ys[2 * i] = ys[2 * i + 1] = by[i];
+          zs[2 * i + 1] = gaps[i] * 0.45;
+          vals[2 * i] = vals[2 * i + 1] = bv[i];
+          customKey[2 * i] = customKey[2 * i + 1] = gaps[i] / maxGap;
+          seg[2 * i] = 2 * i; seg[2 * i + 1] = 2 * i + 1;
+        }
+        hidePoints = true;
+        stat = k
+          ? `${k.toLocaleString()} towers for the primes between ${lo.toLocaleString()} and ${hi.toLocaleString()} · tallest is a gap of ${maxGap}`
+          : `No primes between ${lo.toLocaleString()} and ${hi.toLocaleString()}`;
       }
     } else {
       const list = [];
@@ -541,6 +681,61 @@ function buildScene() {
         stat = k
           ? `${k} prime${k === 1 ? '' : 's'} between ${lo} and ${hi} give ${n.toLocaleString()} dot${n === 1 ? '' : 's'}`
           : `No primes between ${lo} and ${hi}`;
+      } else if (mode === 'gaps3') {
+        const k = n, seen = new Map(), gx = [], gy = [], gz = [], cnt = [];
+        let maxGap = 2;
+        for (let i = 0; i + 3 < k; i++) {
+          const a = list[i + 1] - list[i], b = list[i + 2] - list[i + 1], c = list[i + 3] - list[i + 2];
+          const id = (a * 1000 + b) * 1000 + c;
+          const at = seen.get(id);
+          if (at === undefined) { seen.set(id, gx.length); gx.push(a); gy.push(b); gz.push(c); cnt.push(1); }
+          else cnt[at]++;
+          if (c > maxGap) maxGap = c; if (a > maxGap) maxGap = a; if (b > maxGap) maxGap = b;
+        }
+        n = gx.length;
+        const idx = new Int32Array(n);
+        for (let i = 0; i < n; i++) idx[i] = i;
+        const d2 = i => gx[i] * gx[i] + gy[i] * gy[i] + gz[i] * gz[i];
+        idx.sort((p, q) => d2(p) - d2(q));
+        const c = maxGap / 2;
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n); vals = new Float64Array(n); sz = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const j = idx[i];
+          xs[i] = gx[j] - c; ys[i] = gy[j] - c; zs[i] = gz[j] - c;
+          sz[i] = 0.6 + 0.25 * Math.log(cnt[j]);
+        }
+        let step = 6;
+        while (maxGap / step > 12) step *= 2;
+        const ticks = [];
+        for (let v = step; v <= maxGap; v += step) ticks.push(v);
+        axes3 = { from: -c, to: maxGap * 1.06 - c, ticks, shift: c };
+        dotBase = 1.8;
+        stat = `${n.toLocaleString()} different gap patterns from ${k.toLocaleString()} primes · widest gap ${maxGap}`;
+      } else if (mode === 'torus') {
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const p = list[i], th = p, ph = 2 * Math.PI * (p - lo) / (hi - lo + 1);
+          const r = 1 + 0.4 * Math.cos(th);
+          xs[i] = r * Math.cos(ph); ys[i] = r * Math.sin(ph); zs[i] = 0.4 * Math.sin(th);
+        }
+      } else if (mode === 'walk') {
+        // Remainders 1..6 on division by 7 pick one of the six directions; opposite remainders are opposite ways.
+        const k = n, DIR = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [-1, 0, 0]];
+        n = k + 1;
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n);
+        const v2 = new Float64Array(n);
+        seg = new Int32Array(2 * k);
+        for (let i = 0; i < k; i++) {
+          const d = DIR[list[i] % 7];
+          xs[i + 1] = xs[i] + d[0]; ys[i + 1] = ys[i] + d[1]; zs[i + 1] = zs[i] + d[2];
+          v2[i + 1] = list[i];
+          seg[2 * i] = i; seg[2 * i + 1] = i + 1;
+        }
+        v2[0] = k ? list[0] : 0;
+        vals = v2;
+        const far = Math.round(Math.hypot(xs[k], ys[k], zs[k]));
+        hidePoints = true; centreXY = true;
+        stat = `${k.toLocaleString()} steps · ends ${far.toLocaleString()} step${far === 1 ? '' : 's'} from the start`;
       } else if (m.kind === '3d') {
         xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n);
         for (let i = 0; i < n; i++) {
@@ -561,8 +756,10 @@ function buildScene() {
 
   // Colour bucket for every item, then group items by bucket so each colour is one draw call.
   const key = new Uint8Array(n);
-  if (state.cmode === 'digit') {
+  if (state.cmode === 'digit' && !m.noDigit) {
     for (let i = 0; i < n; i++) key[i] = vals[i] % 10;
+  } else if (state.cmode !== 'solid' && customKey) {
+    for (let i = 0; i < n; i++) key[i] = Math.max(0, Math.min(255, Math.floor(customKey[i] * 255)));
   } else if (state.cmode !== 'solid' && n > 1) {
     for (let i = 0; i < n; i++) key[i] = Math.floor(i / (n - 1) * 255);
   }
@@ -572,6 +769,27 @@ function buildScene() {
   const fillPos = starts.slice(0, 256);
   const order = new Int32Array(n);
   for (let i = 0; i < n; i++) order[fillPos[key[i]]++] = i;
+
+  // Lines are grouped by the colour of the point they end on.
+  let segOrder = null, segStarts = null;
+  if (seg) {
+    const count = seg.length / 2;
+    segStarts = new Int32Array(257);
+    for (let j = 0; j < count; j++) segStarts[key[seg[2 * j + 1]] + 1]++;
+    for (let b = 0; b < 256; b++) segStarts[b + 1] += segStarts[b];
+    const pos = segStarts.slice(0, 256);
+    segOrder = new Int32Array(count);
+    for (let j = 0; j < count; j++) segOrder[pos[key[seg[2 * j + 1]]]++] = j;
+  }
+
+  if (centreXY) {
+    for (const arr of [xs, ys]) {
+      let a0 = Infinity, a1 = -Infinity;
+      for (let i = 0; i < n; i++) { if (arr[i] < a0) a0 = arr[i]; if (arr[i] > a1) a1 = arr[i]; }
+      const mid = n ? (a0 + a1) / 2 : 0;
+      for (let i = 0; i < n; i++) arr[i] -= mid;
+    }
+  }
 
   // 3D views: centre the points vertically and measure the radius of the ball that holds them.
   let radius = 1;
@@ -592,6 +810,7 @@ function buildScene() {
   const e = Math.max(extent, 1);
   scene = {
     mode, kind: m.kind, n, xs, ys, zs, radius, axes3, stat, vals, key, order, starts, largest,
+    seg, segOrder, segStarts, hidePoints, sz, dotBase,
     freeAspect: false, bounds: { x0: -e, x1: e, y0: -e, y1: e }
   };
   buildPalette();
@@ -953,9 +1172,29 @@ function render3d(limit) {
   }
 
   const zoom = Math.max(0.7, Math.sqrt(s / (scene.fitScale || s)));
-  const base = state.size * (scene.axes3 ? 2.6 : 1.4) * zoom, TAU = Math.PI * 2;
+  const base = state.size * (scene.mode === 'grid3' ? 2.6 : scene.dotBase) * zoom, TAU = Math.PI * 2;
+  const { seg, segOrder, segStarts, sz } = scene;
+  ctx.lineWidth = state.size;
+  ctx.lineCap = 'round';
   for (let band = 0; band < 4; band++) {
     ctx.globalAlpha = BAND_ALPHA[band];
+    if (seg) {
+      for (let b = 0; b < 256; b++) {
+        const from = segStarts[b], to = segStarts[b + 1];
+        if (from === to) continue;
+        let any = false;
+        ctx.beginPath();
+        for (let k = from; k < to; k++) {
+          const j = segOrder[k], i0 = seg[2 * j], i1 = seg[2 * j + 1];
+          if (i0 >= limit || i1 >= limit || p3.band[i1] !== band) continue;
+          ctx.moveTo(p3.x[i0], p3.y[i0]);
+          ctx.lineTo(p3.x[i1], p3.y[i1]);
+          any = true;
+        }
+        if (any) { ctx.strokeStyle = palette[b]; ctx.stroke(); }
+      }
+    }
+    if (scene.hidePoints) continue;
     for (let b = 0; b < 256; b++) {
       const from = starts[b], to = starts[b + 1];
       if (from === to) continue;
@@ -967,7 +1206,7 @@ function render3d(limit) {
         if (p3.band[i] !== band) continue;
         const x = p3.x[i], y = p3.y[i];
         if (x < -8 || y < -8 || x > W + 8 || y > H + 8) continue;
-        const d = Math.max(1, base * p3.f[i]);
+        const d = Math.max(1, base * p3.f[i] * (sz ? sz[i] : 1));
         if (d < 3.5) ctx.rect(x - d / 2, y - d / 2, d, d);
         else { ctx.moveTo(x + d / 2, y); ctx.arc(x, y, d / 2, 0, TAU); }
         any = true;
@@ -1076,7 +1315,7 @@ function updateStats() {
   }
   const count = scene.n.toLocaleString();
   let text;
-  if (state.mode === 'gauss') {
+  if (state.mode === 'gauss' || state.mode === 'gbowl') {
     text = `${count} Gaussian primes on a grid reaching ±${hi}`;
   } else if (scene.n === 0) {
     text = `No primes between ${lo.toLocaleString()} and ${hi.toLocaleString()}`;
@@ -1097,7 +1336,7 @@ function readRange() {
   a = Math.max(floor, a);
   b = Math.max(floor, b);
   if (a > b) { const t = a; a = b; b = t; }
-  if (m.kind === 'curve' && b < a + 1) {       // graphs need a range with some width
+  if ((m.kind === 'curve' || state.mode === 'zland') && b < a + 1) {       // graphs need a range with some width
     if (a + 1 <= m.cap) b = a + 1; else a = b - 1;
   }
   state.ranges[state.mode] = [a, b];
@@ -1112,7 +1351,7 @@ function syncControls() {
   $('max').value = b;
   $('desc').textContent = m.desc;
   $('note').textContent = '';
-  $('labels').disabled = m.kind !== 'shape' && state.mode !== 'grid3' && state.mode !== 'arcs';
+  $('labels').disabled = m.kind !== 'shape' && !['grid3', 'arcs', 'gaps3'].includes(state.mode);
   $('dots').disabled = !['arcs', 'zcurve', 'zwave'].includes(state.mode);
   $('zerosBox').hidden = state.mode !== 'stair';
   $('spinBox').hidden = m.kind !== '3d';
@@ -1120,8 +1359,9 @@ function syncControls() {
   $('zerosVal').textContent = state.zeros;
   // "Last digit" only means something when each mark is one prime.
   const digitOption = $('cmode').querySelector('option[value=digit]');
-  digitOption.disabled = m.kind === 'curve';
-  if (m.kind === 'curve' && state.cmode === 'digit') state.cmode = 'gradient';
+  const noDigit = m.kind === 'curve' || !!m.noDigit;
+  digitOption.disabled = noDigit;
+  if (noDigit && state.cmode === 'digit') state.cmode = 'gradient';
   $('cmode').value = state.cmode;
   $('c1').disabled = state.cmode === 'rainbow' || state.cmode === 'digit';
   $('c2').disabled = state.cmode !== 'gradient';
