@@ -97,6 +97,7 @@
         <option value="squares">Squares</option>
         <option value="circles">Circles</option>
         <option value="diamonds">Diamonds</option>
+        <option value="arcs">Curve through (p, p)</option>
       </optgroup>
       <optgroup label="Complex">
         <option value="ulam">Ulam spiral</option>
@@ -156,6 +157,7 @@
     <label for="size">Line / dot size: <span id="sizeVal"></span></label>
     <input id="size" type="range" min="0.5" max="6" step="0.25" value="1.5">
     <label class="check"><input id="axes" type="checkbox" checked><span>Show axes</span></label>
+    <label class="check"><input id="dots" type="checkbox" checked><span>Show dots</span></label>
     <label class="check"><input id="labels" type="checkbox" checked><span>Label each prime</span></label>
     <label class="check" id="spinBox" hidden><input id="spin" type="checkbox" checked><span>Spin</span></label>
   </section>
@@ -193,6 +195,10 @@ const MODES = {
   diamonds: {
     kind: 'shape', cap: 200000, def: [2, 50],
     desc: 'Each prime p draws a diamond with corners at (±p, 0) and (0, ±p).'
+  },
+  arcs: {
+    kind: 'curve', cap: 100000, def: [2, 60],
+    desc: 'On the positive side of the grid, one curve runs through (2, 2), (3, 3), (5, 5), (7, 7) and so on. Each arch spans the gap to the next prime, so wider arches mean bigger gaps.'
   },
   ulam: {
     kind: 'cells', cap: 2000000, def: [1, 40000],
@@ -412,7 +418,8 @@ const state = {
   axes: true,
   labels: true,
   zeros: 30,           // zero pairs used by the staircase
-  spin: true           // slow turntable rotation in the 3D views
+  spin: true,          // slow turntable rotation in the 3D views
+  dots: true           // marker dots on the curve views
 };
 for (const k in MODES) state.ranges[k] = MODES[k].def.slice();
 
@@ -595,7 +602,38 @@ function buildScene() {
 let stair = null;      // samples and per-zero contributions for the staircase, kept between redraws
 function buildCurve(mode, lo, hi) {
   const sc = { mode, kind: 'curve', main: null, ref: null, markers: null, freeAspect: true, bounds: null };
-  if (mode === 'stair') {
+  if (mode === 'arcs') {
+    // Half-circles between neighbouring points (p, p), swapping sides of the diagonal each time
+    // so they join into one smooth wave.
+    const s = sieve(hi), list = [];
+    for (let i = Math.max(2, lo); i <= hi; i++) if (s[i]) list.push(i);
+    const k = list.length, per = k > 5000 ? 12 : 28;
+    const count = k > 1 ? (k - 1) * per + 1 : k;
+    const xs = new Float64Array(count), ys = new Float64Array(count);
+    let maxGap = 0;
+    if (k === 1) { xs[0] = ys[0] = list[0]; }
+    for (let a = 0; a + 1 < k; a++) {
+      const p = list[a], q = list[a + 1], mid = (p + q) / 2, r = (q - p) * Math.SQRT1_2;
+      const side = a % 2 ? -1 : 1;
+      if (q - p > maxGap) maxGap = q - p;
+      for (let j = 0; j <= per; j++) {
+        if (j === per && a + 2 < k) break;           // the next arch starts on this point
+        const ang = -0.75 * Math.PI - side * Math.PI * j / per;
+        xs[a * per + j] = mid + r * Math.cos(ang);
+        ys[a * per + j] = mid + r * Math.sin(ang);
+      }
+    }
+    const pad = Math.max(1, maxGap * 0.75);
+    const first = k ? list[0] : 0, last = k ? list[k - 1] : 1;
+    const low = lo <= 2 ? -0.07 * (last + pad) : first - pad;     // a little room so the axes sit inside the view
+    sc.freeAspect = false;
+    sc.main = { xs, ys };
+    sc.markers = { xs: list, ys: list, labels: true };
+    sc.bounds = { x0: low, x1: last + pad, y0: low, y1: last + pad };
+    sc.stat = k
+      ? `${k.toLocaleString()} prime${k === 1 ? '' : 's'} between ${lo.toLocaleString()} and ${hi.toLocaleString()}` + (k > 1 ? ` · widest gap ${maxGap}` : '')
+      : `No primes between ${lo.toLocaleString()} and ${hi.toLocaleString()}`;
+  } else if (mode === 'stair') {
     const x0 = lo < 2 ? 1.5 : lo;
     const n = Math.min(3000, Math.max(600, Math.round((hi - x0) * 12)));
     const cacheKey = x0 + ':' + hi + ':' + n;
@@ -971,8 +1009,10 @@ function renderCurve() {
   }
 
   ctx.lineWidth = state.size;
-  const total = xs.length - 1, segs = count - 1;
-  if (state.cmode === 'solid') {
+  const total = xs.length - 1, segs = Math.min(count - 1, total);
+  if (total < 1) {
+    // nothing to join up
+  } else if (state.cmode === 'solid') {
     ctx.strokeStyle = palette[0];
     ctx.beginPath();
     ctx.moveTo(ox + xs[0] * s, oy - ys[0] * sy);
@@ -994,15 +1034,31 @@ function renderCurve() {
 
   if (scene.markers) {
     const mk = scene.markers;
-    ctx.fillStyle = dark ? '#ffffff' : '#000000';
-    ctx.beginPath();
-    for (let i = 0; i < mk.xs.length; i++) {
-      const x = ox + mk.xs[i] * s, y = oy - mk.ys[i] * sy;
-      if (x < -5 || x > W + 5) continue;
-      ctx.moveTo(x + 3, y);
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
+    if (state.dots) {
+      ctx.fillStyle = dark ? '#ffffff' : '#000000';
+      ctx.beginPath();
+      for (let i = 0; i < mk.xs.length; i++) {
+        const x = ox + mk.xs[i] * s, y = oy - mk.ys[i] * sy;
+        if (x < -5 || x > W + 5) continue;
+        ctx.moveTo(x + 3, y);
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
-    ctx.fill();
+    if (mk.labels && state.labels) {
+      // Name each point, skipping any that would sit on top of the previous label.
+      ctx.fillStyle = dark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.75)';
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      let lx = -1e9, ly = -1e9;
+      for (let i = 0; i < mk.xs.length; i++) {
+        const x = ox + mk.xs[i] * s, y = oy - mk.ys[i] * sy;
+        if (x < -40 || x > W + 40 || y < -20 || y > H + 20) continue;
+        if (Math.hypot(x - lx, y - ly) < 48) continue;
+        ctx.fillText(`(${mk.xs[i]}, ${mk.ys[i]})`, x + 7, y + 13);
+        lx = x; ly = y;
+      }
+    }
   }
 }
 
@@ -1056,7 +1112,8 @@ function syncControls() {
   $('max').value = b;
   $('desc').textContent = m.desc;
   $('note').textContent = '';
-  $('labels').disabled = m.kind !== 'shape' && state.mode !== 'grid3';
+  $('labels').disabled = m.kind !== 'shape' && state.mode !== 'grid3' && state.mode !== 'arcs';
+  $('dots').disabled = !['arcs', 'zcurve', 'zwave'].includes(state.mode);
   $('zerosBox').hidden = state.mode !== 'stair';
   $('spinBox').hidden = m.kind !== '3d';
   $('hint').textContent = (m.kind === '3d' ? 'Drag to rotate' : 'Drag to pan') + ' · scroll to zoom · double-click to reset';
@@ -1130,6 +1187,7 @@ $('zeros').addEventListener('input', e => {
 $('axes').addEventListener('change', e => { state.axes = e.target.checked; requestRender(); });
 $('labels').addEventListener('change', e => { state.labels = e.target.checked; requestRender(); });
 $('spin').addEventListener('change', e => { state.spin = e.target.checked; });
+$('dots').addEventListener('change', e => { state.dots = e.target.checked; requestRender(); });
 
 function resetView() {
   rot.yaw = ROT_START.yaw; rot.pitch = ROT_START.pitch;
