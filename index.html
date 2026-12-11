@@ -57,6 +57,7 @@
   .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin: 6px 0 0; cursor: pointer; }
   .check input { accent-color: var(--accent); }
   .check input:disabled + span { opacity: 0.4; }
+  [hidden] { display: none !important; }
   .buttons { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   button {
     padding: 8px 6px; border-radius: 7px; border: 1px solid var(--line);
@@ -103,6 +104,14 @@
         <option value="polar">Polar spiral</option>
         <option value="gauss">Gaussian primes</option>
       </optgroup>
+      <optgroup label="3D">
+        <option value="grid3">Prime dots in 3D</option>
+        <option value="cone">Sacks cone</option>
+        <option value="tornado">Prime tornado</option>
+        <option value="helix">Prime helix</option>
+        <option value="sphere">Sphere spiral</option>
+        <option value="pyramid">Ulam pyramid</option>
+      </optgroup>
       <optgroup label="Riemann zeta">
         <option value="stair">Zeros build the prime staircase</option>
         <option value="zcurve">Zeta on the critical line (curve)</option>
@@ -148,6 +157,7 @@
     <input id="size" type="range" min="0.5" max="6" step="0.25" value="1.5">
     <label class="check"><input id="axes" type="checkbox" checked><span>Show axes</span></label>
     <label class="check"><input id="labels" type="checkbox" checked><span>Label each prime</span></label>
+    <label class="check" id="spinBox" hidden><input id="spin" type="checkbox" checked><span>Spin</span></label>
   </section>
 
   <section class="buttons">
@@ -199,6 +209,30 @@ const MODES = {
   gauss: {
     kind: 'cells', cap: 600, def: [0, 100], minFloor: 0,
     desc: 'Primes among the complex numbers a + bi. "To" sets how far the grid reaches on each axis; "From" hides points closer than that to the centre.'
+  },
+  grid3: {
+    kind: '3d', cap: 200, def: [2, 50],
+    desc: 'A dot at every point (x, y, z) whose three coordinates are all prime, in the positive corner of a 3D coordinate grid. Drag to turn it round.'
+  },
+  cone: {
+    kind: '3d', cap: 500000, def: [1, 20000],
+    desc: 'The Sacks spiral lifted into a cone: each number n sits at distance √n after √n turns, and climbs as it goes. Drag to turn it round.'
+  },
+  tornado: {
+    kind: '3d', cap: 500000, def: [1, 20000],
+    desc: 'Each prime p is placed at angle p radians on a widening funnel, higher up the larger it is. The spiral arms of the polar view wrap around it.'
+  },
+  helix: {
+    kind: '3d', cap: 500000, def: [1, 5000],
+    desc: 'Each prime p sits on a cylinder at angle p radians and height p. The primes fall into slowly twisting strands.'
+  },
+  sphere: {
+    kind: '3d', cap: 500000, def: [1, 20000],
+    desc: 'The whole numbers are wound around a sphere from pole to pole in an even spiral, and only the primes are shown.'
+  },
+  pyramid: {
+    kind: '3d', cap: 500000, def: [1, 20000],
+    desc: 'The Ulam spiral with each ring of the square spiral one step lower than the last, so it forms a pyramid with the diagonal streaks running down its faces.'
   },
   stair: {
     kind: 'curve', cap: 500, def: [1, 100],
@@ -377,7 +411,8 @@ const state = {
   size: 1.5,
   axes: true,
   labels: true,
-  zeros: 30            // zero pairs used by the staircase
+  zeros: 30,           // zero pairs used by the staircase
+  spin: true           // slow turntable rotation in the 3D views
 };
 for (const k in MODES) state.ranges[k] = MODES[k].def.slice();
 
@@ -389,6 +424,8 @@ let scene = null;
 let palette = [];
 let reveal = 1;        // fraction of items drawn (used by the animation)
 let animId = 0;
+const ROT_START = { yaw: 0.6, pitch: 0.45 };
+const rot = { yaw: ROT_START.yaw, pitch: ROT_START.pitch };   // viewing angles for the 3D views
 
 // ---------- Primes ----------
 let sieveCache = new Uint8Array(0);
@@ -414,7 +451,7 @@ function buildScene() {
     updateStats();
     return;
   }
-  let n = 0, xs = null, ys = null, vals, extent = 1, largest = null;
+  let n = 0, xs = null, ys = null, zs = null, vals, extent = 1, largest = null, axes3 = null, stat = null;
 
   if (mode === 'gauss') {
     const N = hi, s = sieve(2 * N * N + 1), lo2 = lo * lo;
@@ -438,7 +475,7 @@ function buildScene() {
     extent = N + 1;
   } else {
     const s = sieve(hi);
-    if (mode === 'ulam') {
+    if (mode === 'ulam' || mode === 'pyramid') {
       const px = [], py = [], pv = [];
       let x = 0, y = 0, dx = 1, dy = 0, seg = 1, run = 0, turns = 0;
       for (let k = 1; k <= hi; k++) {
@@ -454,6 +491,10 @@ function buildScene() {
       n = pv.length;
       xs = Float64Array.from(px); ys = Float64Array.from(py); vals = Float64Array.from(pv);
       extent = Math.ceil(Math.sqrt(hi)) / 2 + 1;
+      if (mode === 'pyramid') {
+        zs = new Float64Array(n);
+        for (let i = 0; i < n; i++) zs[i] = -0.8 * Math.max(Math.abs(xs[i]), Math.abs(ys[i]));
+      }
     } else {
       const list = [];
       for (let i = Math.max(2, lo); i <= hi; i++) if (s[i]) list.push(i);
@@ -472,6 +513,38 @@ function buildScene() {
           xs[i] = list[i] * Math.cos(list[i]); ys[i] = list[i] * Math.sin(list[i]);
         }
         extent = n ? list[n - 1] : 1;
+      } else if (mode === 'grid3') {
+        // Every combination of three primes. Coordinates are measured from the middle of the
+        // block so it turns about its centre; the axes start at the corner nearest the origin.
+        const k = n, c = k ? (list[0] + list[k - 1]) / 2 : 0;
+        const corner = lo <= 2 || !k ? 0 : list[0];
+        n = k * k * k;
+        const dist = new Float64Array(n), idx = new Int32Array(n);
+        for (let a = 0, i = 0; a < k; a++) for (let b = 0; b < k; b++) for (let d = 0; d < k; d++, i++) {
+          const x = list[a] - corner, y = list[b] - corner, z = list[d] - corner;
+          dist[i] = x * x + y * y + z * z; idx[i] = i;
+        }
+        idx.sort((p, q) => dist[p] - dist[q]);          // nearest the corner first
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n); vals = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const j = idx[i], a = Math.floor(j / (k * k)), b = Math.floor(j / k) % k, d = j % k;
+          xs[i] = list[a] - c; ys[i] = list[b] - c; zs[i] = list[d] - c; vals[i] = list[a];
+        }
+        if (k) axes3 = { from: corner - c, to: list[k - 1] * 1.06 - c, ticks: list, shift: c };
+        stat = k
+          ? `${k} prime${k === 1 ? '' : 's'} between ${lo} and ${hi} give ${n.toLocaleString()} dot${n === 1 ? '' : 's'}`
+          : `No primes between ${lo} and ${hi}`;
+      } else if (m.kind === '3d') {
+        xs = new Float64Array(n); ys = new Float64Array(n); zs = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const p = list[i], u = p / hi;
+          let r, th, z;
+          if (mode === 'cone') { r = Math.sqrt(u); th = 2 * Math.PI * Math.sqrt(p); z = 1.2 * r; }
+          else if (mode === 'tornado') { r = 0.9 * Math.sqrt(u); th = p; z = 1.8 * u; }
+          else if (mode === 'helix') { r = 0.6; th = p; z = 2.4 * u; }
+          else { z = 1 - 2 * (p - 0.5) / hi; r = Math.sqrt(Math.max(0, 1 - z * z)); th = p * 2.399963229728653; }
+          xs[i] = r * Math.cos(th); ys[i] = r * Math.sin(th); zs[i] = z;
+        }
       } else {
         extent = n ? list[n - 1] : 1;
       }
@@ -493,9 +566,25 @@ function buildScene() {
   const order = new Int32Array(n);
   for (let i = 0; i < n; i++) order[fillPos[key[i]]++] = i;
 
+  // 3D views: centre the points vertically and measure the radius of the ball that holds them.
+  let radius = 1;
+  if (zs) {
+    let z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < n; i++) { if (zs[i] < z0) z0 = zs[i]; if (zs[i] > z1) z1 = zs[i]; }
+    const mid = n ? (z0 + z1) / 2 : 0;
+    let r2 = 0;
+    for (let i = 0; i < n; i++) {
+      zs[i] -= mid;
+      const d = xs[i] * xs[i] + ys[i] * ys[i] + zs[i] * zs[i];
+      if (d > r2) r2 = d;
+    }
+    radius = Math.sqrt(r2) || 1;
+    if (axes3) radius = Math.max(radius, Math.abs(axes3.from) * Math.sqrt(3));
+  }
+
   const e = Math.max(extent, 1);
   scene = {
-    mode, kind: m.kind, n, xs, ys, vals, key, order, starts, largest,
+    mode, kind: m.kind, n, xs, ys, zs, radius, axes3, stat, vals, key, order, starts, largest,
     freeAspect: false, bounds: { x0: -e, x1: e, y0: -e, y1: e }
   };
   buildPalette();
@@ -603,6 +692,15 @@ function isDark(hex) {
 
 // ---------- View ----------
 function fit() {
+  if (scene.kind === '3d') {
+    view.scale = 0.4 * Math.min(W, H) / scene.radius;
+    view.yr = 1;
+    view.ox = W / 2;
+    view.oy = H / 2;
+    scene.fitScale = view.scale;
+    userMoved = false;
+    return;
+  }
   const b = scene.bounds;
   const bw = (b.x1 - b.x0) || 1, bh = (b.y1 - b.y0) || 1;
   if (scene.freeAspect) {
@@ -700,6 +798,7 @@ function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = state.bg;
   ctx.fillRect(0, 0, W, H);
+  if (scene.kind === '3d') { render3d(Math.ceil(scene.n * reveal)); return; }
   if (state.axes) drawAxes();
   if (scene.kind === 'curve') { renderCurve(); return; }
 
@@ -751,6 +850,94 @@ function render() {
   }
 
   if (kind === 'shape' && state.labels) drawPrimeLabels(limit);
+}
+
+// 3D views: turn the points by the viewing angles, apply perspective, and draw far points
+// first and fainter so the shape reads as solid.
+let p3 = { size: 0, x: null, y: null, f: null, band: null };
+const BAND_ALPHA = [0.3, 0.5, 0.75, 1];
+function render3d(limit) {
+  const { xs, ys, zs, order, starts, radius: R } = scene;
+  if (p3.size < scene.n) {
+    p3 = { size: scene.n, x: new Float32Array(scene.n), y: new Float32Array(scene.n), f: new Float32Array(scene.n), band: new Uint8Array(scene.n) };
+  }
+  const ca = Math.cos(rot.yaw), sa = Math.sin(rot.yaw), cp = Math.cos(rot.pitch), sp = Math.sin(rot.pitch);
+  const D = 3.2 * R, s = view.scale, ox = view.ox, oy = view.oy;
+  // World (x, y, z) -> screen offset and depth towards the viewer.
+  const project = (x, y, z, out) => {
+    const x1 = x * ca - y * sa, y1 = x * sa + y * ca;
+    const depth = z * sp - y1 * cp, up = y1 * sp + z * cp;
+    const f = D / (D - depth);
+    out[0] = ox + x1 * f * s; out[1] = oy - up * f * s; out[2] = f; out[3] = depth;
+  };
+  const o = [0, 0, 0, 0];
+
+  const dark = isDark(state.bg);
+  if (state.axes && scene.axes3) {
+    // Three axes leaving one corner, with x, y, z at their ends and optionally the primes along them.
+    const { from: A, to: B, ticks, shift } = scene.axes3;
+    const along = (axis, v) => project(axis === 0 ? v : A, axis === 1 ? v : A, axis === 2 ? v : A, o);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    for (let axis = 0; axis < 3; axis++) {
+      along(axis, A); ctx.moveTo(o[0], o[1]);
+      along(axis, B); ctx.lineTo(o[0], o[1]);
+    }
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = dark ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.8)';
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    for (let axis = 0; axis < 3; axis++) { along(axis, B + (B - A) * 0.04); ctx.fillText('xyz'[axis], o[0], o[1] + 4); }
+    if (state.labels && ticks.length <= 40) {
+      ctx.fillStyle = dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.55)';
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      for (let axis = 0; axis < 3; axis++) {
+        for (const p of ticks) { along(axis, p - shift); ctx.fillText(p, o[0], o[1] + 13); }
+      }
+    }
+  } else if (state.axes) {
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    for (const [ax, ay, az] of [[R, 0, 0], [0, R, 0], [0, 0, R]]) {
+      project(-ax, -ay, -az, o); ctx.moveTo(o[0], o[1]);
+      project(ax, ay, az, o); ctx.lineTo(o[0], o[1]);
+    }
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < limit; i++) {
+    project(xs[i], ys[i], zs[i], o);
+    p3.x[i] = o[0]; p3.y[i] = o[1]; p3.f[i] = o[2];
+    const b = Math.floor((o[3] + R) / (2 * R) * 4);
+    p3.band[i] = b < 0 ? 0 : b > 3 ? 3 : b;
+  }
+
+  const zoom = Math.max(0.7, Math.sqrt(s / (scene.fitScale || s)));
+  const base = state.size * (scene.axes3 ? 2.6 : 1.4) * zoom, TAU = Math.PI * 2;
+  for (let band = 0; band < 4; band++) {
+    ctx.globalAlpha = BAND_ALPHA[band];
+    for (let b = 0; b < 256; b++) {
+      const from = starts[b], to = starts[b + 1];
+      if (from === to) continue;
+      let any = false;
+      ctx.beginPath();
+      for (let k = from; k < to; k++) {
+        const i = order[k];
+        if (i >= limit) break;
+        if (p3.band[i] !== band) continue;
+        const x = p3.x[i], y = p3.y[i];
+        if (x < -8 || y < -8 || x > W + 8 || y > H + 8) continue;
+        const d = Math.max(1, base * p3.f[i]);
+        if (d < 3.5) ctx.rect(x - d / 2, y - d / 2, d, d);
+        else { ctx.moveTo(x + d / 2, y); ctx.arc(x, y, d / 2, 0, TAU); }
+        any = true;
+      }
+      if (any) { ctx.fillStyle = palette[b]; ctx.fill(); }
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 function renderCurve() {
@@ -822,6 +1009,7 @@ function renderCurve() {
 // ---------- Controls ----------
 function updateStats() {
   const [lo, hi] = state.ranges[state.mode];
+  if (scene.stat) { $('stats').textContent = scene.stat; return; }
   if (scene.kind === 'curve') {
     // The staircase writes its own line while drawing, because it depends on how many zeros are ready.
     if (scene.mode !== 'stair') {
@@ -868,8 +1056,10 @@ function syncControls() {
   $('max').value = b;
   $('desc').textContent = m.desc;
   $('note').textContent = '';
-  $('labels').disabled = m.kind !== 'shape';
+  $('labels').disabled = m.kind !== 'shape' && state.mode !== 'grid3';
   $('zerosBox').hidden = state.mode !== 'stair';
+  $('spinBox').hidden = m.kind !== '3d';
+  $('hint').textContent = (m.kind === '3d' ? 'Drag to rotate' : 'Drag to pan') + ' · scroll to zoom · double-click to reset';
   $('zerosVal').textContent = state.zeros;
   // "Last digit" only means something when each mark is one prime.
   const digitOption = $('cmode').querySelector('option[value=digit]');
@@ -939,8 +1129,14 @@ $('zeros').addEventListener('input', e => {
 });
 $('axes').addEventListener('change', e => { state.axes = e.target.checked; requestRender(); });
 $('labels').addEventListener('change', e => { state.labels = e.target.checked; requestRender(); });
+$('spin').addEventListener('change', e => { state.spin = e.target.checked; });
 
-$('reset').addEventListener('click', () => { fit(); requestRender(); });
+function resetView() {
+  rot.yaw = ROT_START.yaw; rot.pitch = ROT_START.pitch;
+  fit();
+  requestRender();
+}
+$('reset').addEventListener('click', resetView);
 
 $('play').addEventListener('click', () => {
   if (animId) { stopAnimation(); requestRender(); return; }
@@ -978,12 +1174,19 @@ canvas.addEventListener('pointermove', e => {
   const r = canvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   if (drag) {
-    view.ox += e.clientX - drag.x;
-    view.oy += e.clientY - drag.y;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (scene.kind === '3d') {
+      rot.yaw += dx * 0.008;
+      rot.pitch = Math.min(1.5, Math.max(-1.5, rot.pitch + dy * 0.008));
+    } else {
+      view.ox += dx;
+      view.oy += dy;
+      userMoved = true;
+    }
     drag.x = e.clientX; drag.y = e.clientY;
-    userMoved = true;
     requestRender();
   }
+  if (scene.kind === '3d') { $('readout').textContent = ''; return; }
   const sy = view.scale * view.yr;
   const wx = (mx - view.ox) / view.scale, wy = (view.oy - my) / sy;
   const digits = sc => sc > 40 ? 2 : sc > 4 ? 1 : 0;
@@ -1009,7 +1212,7 @@ canvas.addEventListener('wheel', e => {
   requestRender();
 }, { passive: false });
 
-canvas.addEventListener('dblclick', () => { fit(); requestRender(); });
+canvas.addEventListener('dblclick', resetView);
 
 // ---------- Start ----------
 const startMode = location.hash.slice(1);
@@ -1018,6 +1221,18 @@ syncControls();
 buildScene();
 new ResizeObserver(resize).observe(canvas.parentElement);
 resize();
+
+// Turntable for the 3D views; pauses while the pointer is dragging.
+let lastSpin = performance.now();
+(function spinTick(now) {
+  const dt = Math.min(0.1, (now - lastSpin) / 1000);
+  lastSpin = now;
+  if (scene && scene.kind === '3d' && state.spin && !drag) {
+    rot.yaw += dt * 0.25;
+    requestRender();
+  }
+  requestAnimationFrame(spinTick);
+})(performance.now());
 </script>
 </body>
 </html>
